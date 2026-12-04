@@ -1944,7 +1944,11 @@ async function addSpiceCarouselsAndOilDispensers(db){
  ]);
 }
 async function products(db){return (await db.prepare('SELECT data FROM products').all()).results.map(x=>JSON.parse(x.data))}
-const admin=(req,env)=>Boolean(env.ADMIN_EMAIL&&req.headers.get('oai-authenticated-user-id')&&req.headers.get('oai-authenticated-user-email')?.toLowerCase()===env.ADMIN_EMAIL.toLowerCase());
+const encoder=new TextEncoder();
+async function signature(secret,value){let key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(value))),b=>b.toString(16).padStart(2,'0')).join('')}
+function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0}
+async function admin(req,env){if(!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<24)return false;let t=req.headers.get('Cookie')?.match(/(?:^|;\s*)cebo_admin=([^;]+)/)?.[1];if(!t)return false;let [expires,mac]=t.split('.');return /^\d+$/.test(expires)&&Number(expires)>Date.now()&&equal(mac,await signature(env.ADMIN_PASSWORD,expires))}
+function loginPage(message=''){return new Response('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration CÉBO</title><body style="background:#f8f6f0;color:#394035;font:16px Arial;display:grid;place-items:center;min-height:95vh"><form method="post" action="/admin/login" style="max-width:360px;padding:30px;background:white;border:1px solid #ded0bb"><h1>CÉBO — Administration</h1><p>'+message+'</p><label>Mot de passe <input type="password" name="password" required autocomplete="current-password" style="width:100%;padding:12px;box-sizing:border-box"></label><button style="padding:12px;margin-top:15px;background:#394035;color:white;border:0">Se connecter</button></form></body></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})}
 const text=(v,n=300)=>typeof v==='string'?v.trim().slice(0,n):'';
 const num=(v)=>Number.isSafeInteger(Number(v))&&Number(v)>=0&&Number(v)<=100000000?Number(v):null;
 const image=v=>typeof v==='string'&&v.length<=400000&&(/^\/[a-zA-Z0-9._/-]+\.jpg$/.test(v)||/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v))?v:'';
@@ -1965,9 +1969,11 @@ function decodeAsset(raw){
 }
 function asset(path){const key=path==='/'?'/index.html':path.replace(/^\/((?:small-)?decoration-rangement-20(?:1[1-9]|25))(\.(?:jpg|webp))$/,'/$1-fond-blanc$2');const raw=ASSETS[key];if(!raw)return null;const data=decodeAsset(raw);return new Response(data,{headers:{'Content-Type':key.endsWith('.html')?'text/html; charset=utf-8':key.endsWith('.js')?'text/javascript; charset=utf-8':key.endsWith('.svg')?'image/svg+xml':key.endsWith('.css')?'text/css; charset=utf-8':key.endsWith('.webp')?'image/webp':'image/jpeg','X-Content-Type-Options':'nosniff',...(key.endsWith('.webp')||key.endsWith('.jpg')?{'Cache-Control':'public, max-age=86400'}:{})}})}
 export default {async fetch(req,env){try{const u=new URL(req.url),path=u.pathname,method=req.method;
-if(path==='/admin'||path==='/admin/'||path==='/admin.html'){if(!admin(req,env))return new Response('Accès administrateur réservé au propriétaire connecté.',{status:403});return asset('/admin.html')}
-if((path==='/admin.js'||path==='/theme-admin.js')&&!admin(req,env))return new Response('Forbidden',{status:403});
-if(env.DB&&!(['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&admin(req,env))&&(path==='/'||path==='/index.html'||path==='/promotions'||/^\/produit(?:-[\w-]+)?\.html$/.test(path))){if(availability(await get(env.DB,'config')||defaults).mode!=='open'){let r=asset('/closed.html');return new Response(r.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}}
+if(path==='/admin/login'&&method==='POST'){if(req.headers.get('Origin')!==u.origin)return new Response('Origine non autorisée',{status:403});if(!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<24)return loginPage('Configurez le secret ADMIN_PASSWORD (24 caractères minimum).');let form=await req.formData(),password=String(form.get('password')||'');if(!equal(await signature(env.ADMIN_PASSWORD,password),await signature(env.ADMIN_PASSWORD,env.ADMIN_PASSWORD)))return loginPage('Mot de passe incorrect.');let expires=String(Date.now()+8*3600000);return new Response(null,{status:303,headers:{Location:'/admin','Set-Cookie':'cebo_admin='+expires+'.'+await signature(env.ADMIN_PASSWORD,expires)+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800','Cache-Control':'no-store'}})}
+const authenticated=await admin(req,env);
+if(path==='/admin'||path==='/admin/'||path==='/admin.html'){if(!authenticated)return loginPage();const page=asset('/admin.html');const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');return new Response(page.body,{headers})}
+if((path==='/admin.js'||path==='/theme-admin.js')&&!authenticated)return new Response('Forbidden',{status:403});
+if(env.DB&&!(['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&authenticated)&&(path==='/'||path==='/index.html'||path==='/promotions'||/^\/produit(?:-[\w-]+)?\.html$/.test(path))){if(availability(await get(env.DB,'config')||defaults).mode!=='open'){let r=asset('/closed.html');return new Response(r.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}}
 if(path==='/produit-duo-thermos-argente.html')return Response.redirect(new URL('/produit-duo-thermos-dore.html',req.url),302);
 if(path==='/produit-12.html')return Response.redirect(new URL('/produit-11.html?taille=Grande',req.url),302);
 if(!path.startsWith('/api/')){
@@ -1975,13 +1981,13 @@ if(!path.startsWith('/api/')){
  return asset(storefront?'/index.html':path)||new Response('Page introuvable',{status:404});
 }
 if(!env.DB)return json({error:'Base de données indisponible'},503);
-const isAdmin=path.startsWith('/api/admin/');if(isAdmin&&!admin(req,env))return json({error:'Connexion administrateur requise'},403);
+const isAdmin=path.startsWith('/api/admin/');if(isAdmin&&!authenticated)return json({error:'Connexion administrateur requise'},403);
 if(method!=='GET'&&req.headers.get('Origin')!==u.origin)return json({error:'Origine non autorisée'},403);
-if(path==='/api/session'&&method==='GET')return json({admin:admin(req,env)});
+if(path==='/api/session'&&method==='GET')return json({admin:authenticated});
 await init(env.DB);const db=env.DB,config=await get(db,'config')||defaults;
 if(path==='/api/availability'&&method==='GET')return json(availability(config));
-if(['/api/order','/api/products','/api/catalogue','/api/newsletter'].includes(path)&&availability(config).mode!=='open'&&!(['/api/products','/api/catalogue'].includes(path)&&method==='GET'&&['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&admin(req,env)))return json({error:'Boutique temporairement fermée'},503);
-if(path==='/api/visit'&&method==='POST'){let b=await req.json();if(typeof b.id!=='string'||!/^[-a-f0-9]{36}$/i.test(b.id))return json({error:'Session invalide'},400);if(admin(req,env))return json({ok:true});await db.prepare('CREATE TABLE IF NOT EXISTS visitor_presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL)').run();let now=Date.now();await db.batch([db.prepare('INSERT INTO visitor_presence VALUES (?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen').bind(b.id,now),db.prepare('DELETE FROM visitor_presence WHERE seen<?').bind(now-86400000)]);return json({ok:true})}
+if(['/api/order','/api/products','/api/catalogue','/api/newsletter'].includes(path)&&availability(config).mode!=='open'&&!(['/api/products','/api/catalogue'].includes(path)&&method==='GET'&&['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&authenticated))return json({error:'Boutique temporairement fermée'},503);
+if(path==='/api/visit'&&method==='POST'){let b=await req.json();if(typeof b.id!=='string'||!/^[-a-f0-9]{36}$/i.test(b.id))return json({error:'Session invalide'},400);if(authenticated)return json({ok:true});await db.prepare('CREATE TABLE IF NOT EXISTS visitor_presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL)').run();let now=Date.now();await db.batch([db.prepare('INSERT INTO visitor_presence VALUES (?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen').bind(b.id,now),db.prepare('DELETE FROM visitor_presence WHERE seen<?').bind(now-86400000)]);return json({ok:true})}
 if(path==='/api/admin/traffic'&&method==='GET'){await db.prepare('CREATE TABLE IF NOT EXISTS visitor_presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL)').run();let now=Date.now(),r=await db.prepare('SELECT COUNT(*) AS today, COALESCE(SUM(CASE WHEN seen>=? THEN 1 ELSE 0 END),0) AS active FROM visitor_presence WHERE seen>=?').bind(now-90000,now-86400000).first();return json({today:Number(r.today),active:Number(r.active)})}
 
 if(path==='/api/catalogue'&&method==='GET'){
@@ -1993,7 +1999,7 @@ if(path==='/api/catalogue'&&method==='GET'){
    categoryMemberships:config.categoryMemberships||[]
   });
  }
- const canManage=admin(req,env);
+ const canManage=authenticated;
  const hiddenView=canManage&&u.searchParams.get('masques')==='1';
  const editingId=canManage?u.searchParams.get('fiche'):null;
  const catalogue=publicProducts(await products(db),config,p=>p.visible||hiddenView||p.id===editingId);
