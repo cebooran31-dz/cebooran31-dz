@@ -1,6 +1,6 @@
 {
   "name": "dz",
-  "main": "worker/api.js",
+  "main": "dist/server/index.js",
   "compatibility_date": "2026-11-29",
   "assets": {
     "directory": "./web",
