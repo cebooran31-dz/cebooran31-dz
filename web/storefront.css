@@ -511,3 +511,16 @@ html:not([data-card-animation="none"]) .selection-card:is(:hover,:focus-visible)
     scale: none;
   }
 }
+#products .product-media {
+  position: relative;
+  aspect-ratio: 1;
+}
+
+#products .product-media .product-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 4%;
+  object-fit: contain !important;
+}
