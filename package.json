@@ -1,10 +1,1 @@
-{
-  "name": "cebo-maison",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "node --check worker/api.js",
-    "test": "node --check worker/api.js && node --check web/admin.js && node --check web/shop.js",
-    "deploy": "npx wrangler deploy"
-  }
-}
+{"name":"cebo-maison","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","test":"node --check worker/api.js && node --check web/admin.js && node --check web/shop.js"}}
