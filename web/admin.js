@@ -5,7 +5,58 @@ let productEditPosition=null;
 let productSaveDeadline=0,productSaveEstimate=5000;
 const tabs=['Tableau de bord','Produits','Commandes','Promotions','Espace publicitaire','État de la boutique','Livraisons','Clients','Apparence','Traductions','Paramètres'];
 const statuses=['En attente','Confirmée','Expédiée','Livrée','Annulée'];
-async function api(path,method='GET',body){let r=await fetch('/api/admin/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});let j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const adminVisit=document.querySelector('meta[name="cebo-admin-visit"]')?.content;
+let workExpires=Number(document.querySelector('meta[name="cebo-work-expires"]')?.content||0);
+function updateWorkCountdown(){
+ if(!workExpires)return;
+ const remaining=Math.ceil((workExpires-Date.now())/1000);
+ if(remaining<=0){location.replace(location.href);return}
+ const output=$('workCountdown');
+ if(output)output.textContent=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]
+  .map(value=>String(value).padStart(2,'0')).join(':');
+}
+setInterval(updateWorkCountdown,1000);
+window.addEventListener('pageshow',event=>{
+ if(event.persisted)location.reload();
+});
+function workSessionEditor(){
+ return '<div class="box"><h3>Session de travail</h3>'+
+  (workExpires
+   ? '<p>Temps restant <strong id="workCountdown"></strong></p><button type="button" onclick="changeWorkSession(false,this)">Terminer et se déconnecter</button>'
+   : '<p>Active la session pour pouvoir revenir dans l’administration pendant 2 heures sans ressaisir ton mot de passe.</p><button type="button" onclick="changeWorkSession(true,this)">Activer pour 2 heures</button>')+
+  '<p id="workSessionMessage" role="status"></p></div>';
+}
+async function changeWorkSession(enable,button){
+ button.disabled=true;
+ try{
+  if(enable){
+   const result=await api('work-session','POST');
+   workExpires=result.expires;
+   if(tab==='Paramètres'){
+    const box=button.closest('.box');
+    box.outerHTML=workSessionEditor();
+    updateWorkCountdown();
+   }
+  }else{
+   await api('work-session','DELETE');
+   location.replace('/admin');
+  }
+ }catch(error){
+  const status=$('workSessionMessage');
+  if(status)status.textContent=error.message;
+ }finally{
+  button.disabled=false;
+ }
+}
+async function api(path,method='GET',body){
+ const headers={'Content-Type':'application/json'};
+ if(adminVisit)headers['X-Cebo-Admin-Visit']=adminVisit;
+ const response=await fetch('/api/admin/'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
+ const result=await response.json();
+ if(response.status===403&&result.error==='Connexion administrateur requise')location.replace(location.href);
+ if(!response.ok)throw Error(result.error);
+ return result;
+}
 async function load(){try{data=await api('data');render()}catch(e){$('error').textContent=e.message}}
 async function act(fn){try{$('error').textContent='';await fn();if(!storefrontProductId)await load()}catch(e){$('error').textContent=e.message;if(storefrontProductId)$('error').scrollIntoView({block:'nearest'})}}
 function go(t){if(catalogView==='order'){if(!canLeaveOrder())return;reorderState=null;history.replaceState(null,'','/admin');catalogView='products'}tab=t;edit=null;orderFilter='';orderSearch='';if(t==='Produits'){catalogView='products';catalogCategory='';catalogSub='';catalogBrand=''}render()}
@@ -28,8 +79,8 @@ if(tab==='Livraisons')html+='<div class="notice"><strong>E-com Delivery · dépa
 if(tab==='Clients')html+='<div class="toolbar"><button onclick="exportClients()">Exporter les clients CSV</button><button onclick="exportNewsletter()">Exporter newsletter CSV</button></div>'+table(['Client','Téléphone','Wilaya','Commandes'],Object.values(o.reduce((m,x)=>{let a=m[x.phone]||{name:x.name,phone:x.phone,wilaya:x.wilaya,count:0};a.count++;m[x.phone]=a;return m},{})).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(data.config.categories.find(c=>c.name===x.cat)?.title||x.cat)+(x.sub?'<br><small>'+esc(x.sub)+'</small>':'')+'</td><td>'+esc(x.phone)+'</td><td>'+esc(x.wilaya)+'</td><td>'+x.count+'</td></tr>'))+'<h3>Newsletter</h3>'+table(['Email','Date'],data.newsletter.map(x=>'<tr><td>'+esc(x.email)+'</td><td>'+esc(x.created)+'</td></tr>'));
 if(tab==='Apparence')html+=appearanceEditor();
 if(tab==='Traductions')html+=translationEditor();
-if(tab==='Paramètres'){queueMicrotask(()=>{if($('paginationMode'))previewPagination()})}if(tab==='Paramètres')html+='<div class="box"><h3>Pagination du catalogue</h3><p class="muted">Réglage appliqué à chaque catégorie et sous-catégorie. Les variantes comptent comme un seul produit.</p><label for="paginationMode">Mode de pagination</label><select id="paginationMode" onchange="previewPagination()"><option value="size" '+(c.cataloguePaginationMode!=='pages'?'selected':'')+'>Nombre de produits par page</option><option value="pages" '+(c.cataloguePaginationMode==='pages'?'selected':'')+'>Nombre de pages souhaité</option></select><div id="paginationSize"><label for="pageSize">Produits par page (1 à 400)</label><input id="pageSize" type="number" min="1" max="400" value="'+esc(c.cataloguePageSize||20)+'" oninput="previewPagination()"></div><div id="paginationPages"><label for="targetPages">Nombre de pages souhaité (1 à 400)</label><input id="targetPages" type="number" min="1" max="400" value="'+esc(c.catalogueTargetPages||2)+'" oninput="previewPagination()"></div><div id="paginationPreview"></div><button class="primary" onclick="savePagination()">Enregistrer la pagination</button></div><div class="box">'+field('Téléphone','phone',c.phone)+field('E-mail','email',c.email)+field('Adresse','address',c.address)+field('Réseaux sociaux','social',c.social)+area('Conditions de vente','terms',c.terms)+field('Couleur principale','color',c.color,'color')+'<label>Logo</label><input id="logo" type="file" accept="image/*"><div class="toolbar"><button class="primary" onclick="saveSettings()">Enregistrer</button></div><p class="muted">Accès réservé au compte ChatGPT propriétaire. Aucun mot de passe dans le code.</p></div>';
-$('app').innerHTML=html;if(tab==='État de la boutique')initAvailabilityPreview();if(tab==='Apparence')initAppearance();if(tab==='Espace publicitaire'){renderAds();initAdPreview();}if(tab==='Traductions')renderTranslationRows();if(tab==='Tableau de bord'){chart(7);refreshTraffic()}if(tab==='Produits'&&catalogView==='order')initOrderWorkspace();if(tab==='Produits'&&catalogView==='products'&&edit!==null){placeProductEditor();initializeProductEditor()}}
+if(tab==='Paramètres'){queueMicrotask(()=>{if($('paginationMode'))previewPagination()})}if(tab==='Paramètres')html+=workSessionEditor()+'<div class="box"><h3>Pagination du catalogue</h3><p class="muted">Réglage appliqué à chaque catégorie et sous-catégorie. Les variantes comptent comme un seul produit.</p><label for="paginationMode">Mode de pagination</label><select id="paginationMode" onchange="previewPagination()"><option value="size" '+(c.cataloguePaginationMode!=='pages'?'selected':'')+'>Nombre de produits par page</option><option value="pages" '+(c.cataloguePaginationMode==='pages'?'selected':'')+'>Nombre de pages souhaité</option></select><div id="paginationSize"><label for="pageSize">Produits par page (1 à 400)</label><input id="pageSize" type="number" min="1" max="400" value="'+esc(c.cataloguePageSize||20)+'" oninput="previewPagination()"></div><div id="paginationPages"><label for="targetPages">Nombre de pages souhaité (1 à 400)</label><input id="targetPages" type="number" min="1" max="400" value="'+esc(c.catalogueTargetPages||2)+'" oninput="previewPagination()"></div><div id="paginationPreview"></div><button class="primary" onclick="savePagination()">Enregistrer la pagination</button></div><div class="box">'+field('Téléphone','phone',c.phone)+field('E-mail','email',c.email)+field('Adresse','address',c.address)+field('Réseaux sociaux','social',c.social)+area('Conditions de vente','terms',c.terms)+field('Couleur principale','color',c.color,'color')+'<label>Logo</label><input id="logo" type="file" accept="image/*"><div class="toolbar"><button class="primary" onclick="saveSettings()">Enregistrer</button></div><p class="muted">Accès réservé au compte ChatGPT propriétaire. Aucun mot de passe dans le code.</p></div>';
+$('app').innerHTML=html;updateWorkCountdown();if(tab==='État de la boutique')initAvailabilityPreview();if(tab==='Apparence')initAppearance();if(tab==='Espace publicitaire'){renderAds();initAdPreview();}if(tab==='Traductions')renderTranslationRows();if(tab==='Tableau de bord'){chart(7);refreshTraffic()}if(tab==='Produits'&&catalogView==='order')initOrderWorkspace();if(tab==='Produits'&&catalogView==='products'&&edit!==null){placeProductEditor();initializeProductEditor()}}
 function chart(days){let o=data.orders.filter(x=>x.status==='Livrée'),b=[];for(let i=6;i>=0;i--){let end=Date.now()-i*days*864e5,start=end-days*864e5;b.push({label:new Date(start).toLocaleDateString('fr-FR'),total:o.filter(x=>Date.parse(x.created)>start&&Date.parse(x.created)<=end).reduce((s,x)=>s+x.total,0)})}let max=Math.max(1,...b.map(x=>x.total));$('chart').innerHTML=b.map(x=>'<div class="chartrow"><span>'+x.label+'</span><div class="bar" style="width:'+100*x.total/max+'%"></div><span>'+money(x.total)+'</span></div>').join('')}
 function productEditorForm(q){
  return '<div class="box edit"><h3>Fiche produit</h3><div class="formgrid"><div>'+field('Nom','name',q.name)+field('Marque','brand',q.brand)+categoryFields(q)+'</div><div>'+field('Prix final de vente (DA)','price',q.price,'number')+field('Ancien prix avant réduction (DA) — facultatif','originalPrice',q.originalPrice||'', 'number')+'<div class="promo-preview" id="promoPreview"></div>'+field('Prix d’achat DA','cost',q.cost,'number')+field('Quantité','stock',q.stock,'number')+'<label>Marge unitaire : '+money(q.price-q.cost)+'</label><label><input id="visible" type="checkbox" '+(q.visible?'checked':'')+'> Visible</label><label><input id="featured" type="checkbox" '+(q.featured?'checked':'')+'> Mis en avant <small title="Priorité dans le catalogue général">ⓘ</small></label></div><div class="wide">'+area('Description','desc',q.desc)+area('Étiquettes de caractéristiques (une par ligne)','specs',q.specs)+ '<div id="productPhotoEditor"></div><h3>Variantes</h3><label>Type de variante</label><select id="variantKind"><option value="color">Coloris</option><option value="size" '+(q.variantKind==='size'?'selected':'')+'>Taille</option><option value="matrix" '+(q.variantKind==='matrix'?'selected':'')+'>Taille + couleur</option></select><div id="variants"></div><button onclick="addVariant()">+ Variante</button></div></div><div class="toolbar"><button class="primary" id="saveProductButton" onclick="saveProduct()" '+(productSaveDeadline?'disabled':'')+'>Enregistrer</button><span id="productSaveStatus" class="muted" role="status">'+productSaveMessage()+'</span><button onclick="closeProductEditor()">Annuler</button></div></div>';

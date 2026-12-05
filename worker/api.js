@@ -1947,8 +1947,58 @@ async function products(db){return (await db.prepare('SELECT data FROM products'
 const encoder=new TextEncoder();
 async function signature(secret,value){let key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC',key,encoder.encode(value))),b=>b.toString(16).padStart(2,'0')).join('')}
 function equal(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0}
-async function admin(req,env){if(!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<24)return false;let t=req.headers.get('Cookie')?.match(/(?:^|;\s*)cebo_admin=([^;]+)/)?.[1];if(!t)return false;let [expires,mac]=t.split('.');return /^\d+$/.test(expires)&&Number(expires)>Date.now()&&equal(mac,await signature(env.ADMIN_PASSWORD,expires))}
-function loginPage(message=''){return new Response('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration CÉBO</title><body style="background:#f8f6f0;color:#394035;font:16px Arial;display:grid;place-items:center;min-height:95vh"><form method="post" action="/admin/login" style="max-width:360px;padding:30px;background:white;border:1px solid #ded0bb"><h1>CÉBO — Administration</h1><p>'+message+'</p><label>Mot de passe <input type="password" name="password" required autocomplete="current-password" style="width:100%;padding:12px;box-sizing:border-box"></label><button style="padding:12px;margin-top:15px;background:#394035;color:white;border:0">Se connecter</button></form></body></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})}
+const workSessionMs = 2 * 60 * 60 * 1000;
+const adminVisitMs = 8 * 60 * 60 * 1000;
+const entrySeconds = 60;
+function readCookie(req, name) {
+ return req.headers.get('Cookie')?.split(';').map(part=>part.trim()).find(part=>part.startsWith(name+'='))?.slice(name.length+1);
+}
+function adminCookie(name, value, maxAge) {
+ return name+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Strict'+(maxAge===undefined?'':'; Max-Age='+maxAge);
+}
+async function createAdminSession(secret, mode, duration) {
+ const expires=Date.now()+duration,nonce=crypto.randomUUID();
+ const payload=[mode,expires,nonce].join('.');
+ return {mode,expires,nonce,value:payload+'.'+await signature(secret,'cebo-session:'+payload)};
+}
+async function readAdminSession(req, env) {
+ const secret=env.ADMIN_PASSWORD, cookie=readCookie(req,'cebo_admin');
+ if(!secret||secret.length<24||!cookie)return null;
+ const match=/^(visit|work)\.(\d+)\.([a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(cookie);
+ if(!match)return null;
+ const [,mode,expires,nonce,mac]=match;
+ if(Number(expires)<=Date.now())return null;
+ const payload=[mode,expires,nonce].join('.');
+ if(!equal(mac,await signature(secret,'cebo-session:'+payload)))return null;
+ return {mode,expires:Number(expires),nonce};
+}
+function adminDestination(value, origin) {
+ if(!value||!/^\/admin(?:\/|\.html)?(?:\?|$)/.test(value))return '/admin';
+ const dest=new URL(value,origin);
+ return dest.origin===origin&&['/admin','/admin/','/admin.html'].includes(dest.pathname)?'/admin'+dest.search:'/admin';
+}
+async function adminEntry(secret, nonce, expires) {
+ const payload=expires+'.'+nonce;
+ return expires+'.'+await signature(secret,'cebo-entry:'+payload);
+}
+async function hasAdminEntry(req, secret, nonce) {
+ const entry=readCookie(req,'cebo_admin_entry'),expires=Number(entry?.split('.')[0]);
+ return Number.isSafeInteger(expires)&&expires>Date.now()&&equal(entry,await adminEntry(secret,nonce,expires));
+}
+async function adminDocument(session) {
+ const page=asset('/admin.html');
+ const headers=new Headers(page.headers);
+ headers.set('Cache-Control','no-store');
+ headers.append('Set-Cookie',adminCookie('cebo_admin_entry','',0));
+ const meta=session.mode==='work'
+  ? '<meta name="cebo-work-expires" content="'+session.expires+'">'
+  : '<meta name="cebo-admin-visit" content="'+session.nonce+'">';
+ return new Response((await page.text()).replace('<body>',meta+'<body>'),{headers});
+}
+function loginPage(message='',url){
+ const destination=adminDestination(url.pathname==='/admin/login'?url.searchParams.get('next'):url.pathname+url.search,url.origin);
+ const action='/admin/login?next='+encodeURIComponent(destination);
+ return new Response('<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Administration CÉBO</title><body style="background:#f8f6f0;color:#394035;font:16px Arial;display:grid;place-items:center;min-height:95vh"><form method="post" action="'+action+'"  style="max-width:360px;padding:30px;background:white;border:1px solid #ded0bb"><h1>CÉBO — Administration</h1><p>'+message+'</p><label>Mot de passe <input type="password" name="password" required autocomplete="current-password" style="width:100%;padding:12px;box-sizing:border-box"></label><button style="padding:12px;margin-top:15px;background:#394035;color:white;border:0">Se connecter</button></form></body></html>',{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})}
 const text=(v,n=300)=>typeof v==='string'?v.trim().slice(0,n):'';
 const num=(v)=>Number.isSafeInteger(Number(v))&&Number(v)>=0&&Number(v)<=100000000?Number(v):null;
 const image=v=>typeof v==='string'&&v.length<=400000&&(/^\/[a-zA-Z0-9._/-]+\.jpg$/.test(v)||/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v))?v:'';
@@ -1969,11 +2019,29 @@ function decodeAsset(raw){
 }
 function asset(path){const key=path==='/'?'/index.html':path.replace(/^\/((?:small-)?decoration-rangement-20(?:1[1-9]|25))(\.(?:jpg|webp))$/,'/$1-fond-blanc$2');const raw=ASSETS[key];if(!raw)return null;const data=decodeAsset(raw);return new Response(data,{headers:{'Content-Type':key.endsWith('.html')?'text/html; charset=utf-8':key.endsWith('.js')?'text/javascript; charset=utf-8':key.endsWith('.svg')?'image/svg+xml':key.endsWith('.css')?'text/css; charset=utf-8':key.endsWith('.webp')?'image/webp':'image/jpeg','X-Content-Type-Options':'nosniff',...(key.endsWith('.webp')||key.endsWith('.jpg')?{'Cache-Control':'public, max-age=86400'}:{})}})}
 export default {async fetch(req,env){try{const u=new URL(req.url),path=u.pathname,method=req.method;
-if(path==='/admin/login'&&method==='POST'){if(req.headers.get('Origin')!==u.origin)return new Response('Origine non autorisée',{status:403});if(!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<24)return loginPage('Configurez le secret ADMIN_PASSWORD (24 caractères minimum).');let form=await req.formData(),password=String(form.get('password')||'');if(!equal(await signature(env.ADMIN_PASSWORD,password),await signature(env.ADMIN_PASSWORD,env.ADMIN_PASSWORD)))return loginPage('Mot de passe incorrect.');let expires=String(Date.now()+8*3600000);return new Response(null,{status:303,headers:{Location:'/admin','Set-Cookie':'cebo_admin='+expires+'.'+await signature(env.ADMIN_PASSWORD,expires)+'; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=28800','Cache-Control':'no-store'}})}
-const authenticated=await admin(req,env);
-if(path==='/admin'||path==='/admin/'||path==='/admin.html'){if(!authenticated)return loginPage();const page=asset('/admin.html');const headers=new Headers(page.headers);headers.set('Cache-Control','no-store');return new Response(page.body,{headers})}
-if((path==='/admin.js'||path==='/theme-admin.js')&&!authenticated)return new Response('Forbidden',{status:403});
-if(env.DB&&!(['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&authenticated)&&(path==='/'||path==='/index.html'||path==='/promotions'||/^\/produit(?:-[\w-]+)?\.html$/.test(path))){if(availability(await get(env.DB,'config')||defaults).mode!=='open'){let r=asset('/closed.html');return new Response(r.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}}
+if(path==='/admin/login'&&method==='POST'){
+ if(req.headers.get('Origin')!==u.origin)return new Response('Origine non autorisée',{status:403});
+ if(!env.ADMIN_PASSWORD||env.ADMIN_PASSWORD.length<24)return loginPage('Configurez le secret ADMIN_PASSWORD (24 caractères minimum).',u);
+ const form=await req.formData(),password=String(form.get('password')||'');
+ if(!equal(await signature(env.ADMIN_PASSWORD,password),await signature(env.ADMIN_PASSWORD,env.ADMIN_PASSWORD)))return loginPage('Mot de passe incorrect.',u);
+ const visit=await createAdminSession(env.ADMIN_PASSWORD,'visit',adminVisitMs);
+ const entry=await adminEntry(env.ADMIN_PASSWORD,visit.nonce,Date.now()+entrySeconds*1000);
+ const headers=new Headers({Location:adminDestination(u.searchParams.get('next'),u.origin),'Cache-Control':'no-store'});
+ headers.append('Set-Cookie',adminCookie('cebo_admin',visit.value));
+ headers.append('Set-Cookie',adminCookie('cebo_admin_entry',entry,entrySeconds));
+ return new Response(null,{status:303,headers});
+}
+const session=await readAdminSession(req,env);
+const hasWorkSession=session?.mode==='work';
+const hasAdminVisit=session?.mode==='visit'&&equal(req.headers.get('X-Cebo-Admin-Visit'),session.nonce);
+const authenticated=hasWorkSession||hasAdminVisit;
+if(path==='/admin'||path==='/admin/'||path==='/admin.html'){
+ if(!hasWorkSession&&!(session&&await hasAdminEntry(req,env.ADMIN_PASSWORD,session.nonce)))return loginPage('',u);
+ return adminDocument(session);
+}
+if((path==='/admin.js'||path==='/theme-admin.js')&&!session)return new Response('Forbidden',{status:403});
+const previewAllowed=Boolean(session)&&['availability','ads','appearance'].includes(u.searchParams.get('preview'));
+if(env.DB&&!previewAllowed&&(path==='/'||path==='/index.html'||path==='/promotions'||/^\/produit(?:-[\w-]+)?\.html$/.test(path))){if(availability(await get(env.DB,'config')||defaults).mode!=='open'){let r=asset('/closed.html');return new Response(r.body,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})}}
 if(path==='/produit-duo-thermos-argente.html')return Response.redirect(new URL('/produit-duo-thermos-dore.html',req.url),302);
 if(path==='/produit-12.html')return Response.redirect(new URL('/produit-11.html?taille=Grande',req.url),302);
 if(!path.startsWith('/api/')){
@@ -1983,10 +2051,23 @@ if(!path.startsWith('/api/')){
 if(!env.DB)return json({error:'Base de données indisponible'},503);
 const isAdmin=path.startsWith('/api/admin/');if(isAdmin&&!authenticated)return json({error:'Connexion administrateur requise'},403);
 if(method!=='GET'&&req.headers.get('Origin')!==u.origin)return json({error:'Origine non autorisée'},403);
+if(path==='/api/admin/work-session'&&method==='POST'){
+ if(hasWorkSession)return json({expires:session.expires});
+ const work=await createAdminSession(env.ADMIN_PASSWORD,'work',workSessionMs);
+ const result=json({expires:work.expires});
+ result.headers.append('Set-Cookie',adminCookie('cebo_admin',work.value,workSessionMs/1000));
+ return result;
+}
+if(path==='/api/admin/work-session'&&method==='DELETE'){
+ const result=json({ok:true});
+ result.headers.append('Set-Cookie',adminCookie('cebo_admin','',0));
+ result.headers.append('Set-Cookie',adminCookie('cebo_admin_entry','',0));
+ return result;
+}
 if(path==='/api/session'&&method==='GET')return json({admin:authenticated});
 await init(env.DB);const db=env.DB,config=await get(db,'config')||defaults;
 if(path==='/api/availability'&&method==='GET')return json(availability(config));
-if(['/api/order','/api/products','/api/catalogue','/api/newsletter'].includes(path)&&availability(config).mode!=='open'&&!(['/api/products','/api/catalogue'].includes(path)&&method==='GET'&&['availability','ads','appearance'].includes(u.searchParams.get('preview'))&&authenticated))return json({error:'Boutique temporairement fermée'},503);
+if(['/api/order','/api/products','/api/catalogue','/api/newsletter'].includes(path)&&availability(config).mode!=='open'&&!(['/api/products','/api/catalogue'].includes(path)&&method==='GET'&&previewAllowed))return json({error:'Boutique temporairement fermée'},503);
 if(path==='/api/visit'&&method==='POST'){let b=await req.json();if(typeof b.id!=='string'||!/^[-a-f0-9]{36}$/i.test(b.id))return json({error:'Session invalide'},400);if(authenticated)return json({ok:true});await db.prepare('CREATE TABLE IF NOT EXISTS visitor_presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL)').run();let now=Date.now();await db.batch([db.prepare('INSERT INTO visitor_presence VALUES (?,?) ON CONFLICT(id) DO UPDATE SET seen=excluded.seen').bind(b.id,now),db.prepare('DELETE FROM visitor_presence WHERE seen<?').bind(now-86400000)]);return json({ok:true})}
 if(path==='/api/admin/traffic'&&method==='GET'){await db.prepare('CREATE TABLE IF NOT EXISTS visitor_presence (id TEXT PRIMARY KEY, seen INTEGER NOT NULL)').run();let now=Date.now(),r=await db.prepare('SELECT COUNT(*) AS today, COALESCE(SUM(CASE WHEN seen>=? THEN 1 ELSE 0 END),0) AS active FROM visitor_presence WHERE seen>=?').bind(now-90000,now-86400000).first();return json({today:Number(r.today),active:Number(r.active)})}
 
