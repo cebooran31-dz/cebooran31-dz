@@ -74,45 +74,15 @@
  .shop-back svg{width:19px;height:19px;flex:none}
 }
 @media(max-width:350px){.head{grid-template-columns:100px minmax(55px,1fr) 108px;padding-inline:5px;gap:2px}.shop-back{min-width:63px}}
-/* Ordering guide – calm, editorial palette matching the shop. */
-.order-guide{padding:70px 5%;background:var(--cebo-background,#f8f6f0);text-align:center;color:var(--cebo-text,#282820)}
-.order-guide-intro .eyebrow{letter-spacing:2px;font-size:10px}
-.order-guide h2{font:400 clamp(29px,4vw,43px)/1.15 var(--cebo-heading,Georgia,serif);margin:15px 0}
-.order-guide-intro p{font-size:15px;color:#68695b;margin:0 0 30px}
-.order-guide-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px;max-width:1150px;margin:0 auto 28px;padding:0;list-style:none}
-.order-guide-steps li{position:relative;min-width:0;padding:28px 15px 22px;border:1px solid #ded8cb;background:#fffdf8;display:flex;flex-direction:column;align-items:center;transition:transform .25s,border-color .25s}
-.order-step-number{position:absolute;top:12px;left:13px;font-size:11px;letter-spacing:1px;color:#898376}
-.order-step-icon{display:grid;place-items:center;width:62px;height:62px;border-radius:50%;background:#eee8dc;font-size:29px;margin:4px 0 15px}
-.order-guide-steps h3{font:400 19px/1.2 var(--cebo-heading,Georgia,serif);margin:0 0 10px}
-.order-guide-steps p{margin:0;font-size:13px;line-height:1.65;color:#68695b}
-.order-guide-link,.category-all{display:inline-flex;gap:9px;align-items:center;justify-content:center}
-.order-guide-link{background:var(--cebo-accent,#394035);color:#fff;padding:14px 24px;font-size:13px;min-height:46px}
-.category-all,.order-guide-link{transition:background .25s ease,color .25s ease,transform .25s ease,box-shadow .25s ease}
-.category-all-arrow,.order-guide-link span{display:inline-block;transition:transform .28s cubic-bezier(.2,.7,.2,1)}
-.category-all:hover,.category-all:focus-visible,.order-guide-link:hover,.order-guide-link:focus-visible{transform:translateY(-3px);box-shadow:0 6px 15px #30372d20}
-.category-all:hover .category-all-arrow,.category-all:focus-visible .category-all-arrow,.order-guide-link:hover span,.order-guide-link:focus-visible span{transform:translateX(6px)}
-[dir=rtl] .category-all:hover .category-all-arrow,[dir=rtl] .order-guide-link:hover span{transform:translateX(-6px)}
-.category-all:active,.order-guide-link:active{transform:scale(.97)}
-.category-all:active .category-all-arrow,.order-guide-link:active span{transform:translateX(6px)}
-@media(hover:hover){.order-guide-steps li:hover{transform:translateY(-4px);border-color:#999585}}
-@media(max-width:750px){.order-guide{padding:38px 12px}.order-guide-steps{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.order-guide-steps li{padding:25px 10px 16px}.order-step-icon{width:48px;height:48px;font-size:24px;margin-bottom:10px}.order-guide-steps h3{font-size:17px}.order-guide-steps p{font-size:12px;line-height:1.55}.order-guide-intro p{font-size:13px}.category-all{min-height:46px}}
-@media(prefers-reduced-motion:reduce){.category-all,.category-all-arrow,.order-guide-link,.order-guide-link span,.order-guide-steps li{transition:none!important;transform:none!important}}
-/* A warmer, more expressive ordering guide, in the CEBO palette. */
-.order-guide{background:#f0ede4;background:linear-gradient(135deg,#f6f2e9 0%,#f0eee5 55%,#e9ede3 100%);padding:58px 5%}
-.order-guide-intro .eyebrow{display:inline-block;background:#dce4d5;color:#394035;border-radius:30px;padding:8px 15px;font-weight:700;letter-spacing:1.5px}
-.order-guide-intro p{margin:0 0 29px}
-.order-guide-steps li{--step-bg:#e4ebdf;--step-accent:#627758;--step-border:#c3cfb9;background:var(--step-bg);border:1px solid var(--step-border);border-top:3px solid var(--step-accent);border-radius:9px;padding:31px 17px 25px;box-shadow:0 5px 13px #3940350b;overflow:hidden}
-.order-guide-steps li:nth-child(2){--step-bg:#f2e8d4;--step-accent:#a48243;--step-border:#dfccaa}
-.order-guide-steps li:nth-child(3){--step-bg:#f3e2db;--step-accent:#a66f5c;--step-border:#e1c4b8}
-.order-guide-steps li:nth-child(4){--step-bg:#e0e7db;--step-accent:#566d4c;--step-border:#c2cdb7}
-.order-step-number{color:var(--step-accent);font-weight:700;font-size:12px}
-.order-step-icon{width:64px;height:64px;background:#fffaf0;box-shadow:0 4px 12px #39403512;border:1px solid var(--step-border);transition:transform .3s ease}
-.order-guide-steps h3{color:#30372d}
-.order-guide-steps p{color:#494b40}
-.order-guide-link{border-radius:5px;box-shadow:0 4px 12px #39403524}
-@media(hover:hover){.order-guide-steps li:hover{transform:translateY(-5px);border-color:var(--step-accent);box-shadow:0 10px 22px #39403517}.order-guide-steps li:hover .order-step-icon{transform:scale(1.1) rotate(-5deg)}}
-@media(max-width:750px){.order-guide{padding:34px 12px}.order-guide-steps li{padding:24px 10px 17px}.order-step-icon{width:50px;height:50px}}
-@media(prefers-reduced-motion:reduce){.order-step-icon{transition:none!important;transform:none!important}}
+.category-all{display:inline-flex;gap:9px;align-items:center;justify-content:center;transition:background .25s ease,color .25s ease,transform .25s ease,box-shadow .25s ease}
+.category-all-arrow{display:inline-block;transition:transform .28s cubic-bezier(.2,.7,.2,1)}
+.category-all:hover,.category-all:focus-visible{transform:translateY(-3px);box-shadow:0 6px 15px #30372d20}
+.category-all:hover .category-all-arrow,.category-all:focus-visible .category-all-arrow{transform:translateX(6px)}
+[dir=rtl] .category-all:hover .category-all-arrow{transform:translateX(-6px)}
+.category-all:active{transform:scale(.97)}
+.category-all:active .category-all-arrow{transform:translateX(6px)}
+@media(max-width:750px){.category-all{min-height:46px}}
+@media(prefers-reduced-motion:reduce){.category-all,.category-all-arrow{transition:none!important;transform:none!important}}
 .ensemble-mini{position:relative}
 .ensemble-mini::after{content:'↺';position:absolute;right:-2px;bottom:-2px;width:17px;height:17px;display:grid;place-items:center;background:#394035;color:white;border-radius:50%;font-size:12px}
 .ensemble-detail{display:block;margin:8px auto;padding:9px 14px;border:1px solid #b6b0a3;border-radius:4px;font-size:12px;color:var(--cebo-accent,#394035)}
@@ -170,8 +140,6 @@ body:has(#ceboCheckout)>header,body:has(#ceboCheckout)>.top,body:has(#ceboChecko
 /* Sélections réellement indisponibles : gris visible, même sur mobile. */
 .matrix-options .matrix-chip:disabled{background:#e2e2df!important;border-color:#c3c3bf!important;color:#777!important;opacity:1!important;text-decoration:line-through!important;box-shadow:none!important;filter:none!important;cursor:not-allowed!important}
 .matrix-options .matrix-chip:disabled .matrix-swatch{background:#b7b7b4!important;border-color:#a5a5a1!important}
-.order-step-icon svg{width:29px;height:29px;color:#394035;display:block}
-@media(max-width:750px){.order-step-icon svg{width:25px;height:25px}}
 
 @media(max-width:750px){
  #products .catalogue-sizes{display:none!important}
