@@ -1,67 +1,17 @@
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),money=n=>n===null||n===undefined?'—':Number(n||0).toLocaleString('fr-DZ')+' DA';
-let data,tab=new URLSearchParams(location.search).has('organiser')?'Produits':'Tableau de bord',edit=null,catalogView=new URLSearchParams(location.search).has('organiser')?'order':'products',catalogCategory='',catalogSub='',catalogBrand='',orderFilter='',orderSearch='';
+const adminQuery = new URLSearchParams(location.search);
+let data,tab=adminQuery.has('organiser')||adminQuery.has('cadeaux')?'Produits':'Tableau de bord',edit=null,catalogView=adminQuery.has('cadeaux')?'gifts':adminQuery.has('organiser')?'order':'products',catalogCategory='',catalogSub='',catalogBrand='',orderFilter='',orderSearch='';
 const storefrontProductId=new URLSearchParams(location.search).get('fiche');
 let productEditPosition=null;
 let productSaveDeadline=0,productSaveEstimate=5000;
 const tabs=['Tableau de bord','Produits','Commandes','Promotions','Espace publicitaire','État de la boutique','Livraisons','Clients','Apparence','Traductions','Paramètres'];
 const statuses=['En attente','Confirmée','Expédiée','Livrée','Annulée'];
-const adminVisit=document.querySelector('meta[name="cebo-admin-visit"]')?.content;
-let workExpires=Number(document.querySelector('meta[name="cebo-work-expires"]')?.content||0);
-function updateWorkCountdown(){
- if(!workExpires)return;
- const remaining=Math.ceil((workExpires-Date.now())/1000);
- if(remaining<=0){location.replace(location.href);return}
- const output=$('workCountdown');
- if(output)output.textContent=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]
-  .map(value=>String(value).padStart(2,'0')).join(':');
-}
-setInterval(updateWorkCountdown,1000);
-window.addEventListener('pageshow',event=>{
- if(event.persisted)location.reload();
-});
-function workSessionEditor(){
- return '<div class="box"><h3>Session de travail</h3>'+
-  (workExpires
-   ? '<p>Temps restant <strong id="workCountdown"></strong></p><button type="button" onclick="changeWorkSession(false,this)">Terminer et se déconnecter</button>'
-   : '<p>Active la session pour pouvoir revenir dans l’administration pendant 2 heures sans ressaisir ton mot de passe.</p><button type="button" onclick="changeWorkSession(true,this)">Activer pour 2 heures</button>')+
-  '<p id="workSessionMessage" role="status"></p></div>';
-}
-async function changeWorkSession(enable,button){
- button.disabled=true;
- try{
-  if(enable){
-   const result=await api('work-session','POST');
-   workExpires=result.expires;
-   if(tab==='Paramètres'){
-    const box=button.closest('.box');
-    box.outerHTML=workSessionEditor();
-    updateWorkCountdown();
-   }
-  }else{
-   await api('work-session','DELETE');
-   location.replace('/admin');
-  }
- }catch(error){
-  const status=$('workSessionMessage');
-  if(status)status.textContent=error.message;
- }finally{
-  button.disabled=false;
- }
-}
-async function api(path,method='GET',body){
- const headers={'Content-Type':'application/json'};
- if(adminVisit)headers['X-Cebo-Admin-Visit']=adminVisit;
- const response=await fetch('/api/admin/'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
- const result=await response.json();
- if(response.status===403&&result.error==='Connexion administrateur requise')location.replace(location.href);
- if(!response.ok)throw Error(result.error);
- return result;
-}
+async function api(path,method='GET',body){let r=await fetch('/api/admin/'+path,{method,headers:{'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});let j=await r.json();if(!r.ok)throw Object.assign(new Error(j.error),{product:j.product});return j}
 async function load(){try{data=await api('data');render()}catch(e){$('error').textContent=e.message}}
 async function act(fn){try{$('error').textContent='';await fn();if(!storefrontProductId)await load()}catch(e){$('error').textContent=e.message;if(storefrontProductId)$('error').scrollIntoView({block:'nearest'})}}
 function go(t){if(catalogView==='order'){if(!canLeaveOrder())return;reorderState=null;history.replaceState(null,'','/admin');catalogView='products'}tab=t;edit=null;orderFilter='';orderSearch='';if(t==='Produits'){catalogView='products';catalogCategory='';catalogSub='';catalogBrand=''}render()}
 function table(head,rows){return '<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>'}
-function field(label,id,value='',type='text'){return '<label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+type+'" value="'+esc(value)+'">'}
+function field(label,id,value='',type='text'){const price=id==='price'||/^vprice[0-9]+$/.test(id);return '<label for="'+id+'">'+label+'</label><input id="'+id+'" type="'+type+'" value="'+esc(value)+'"'+(price?' placeholder="Prix manquant"':'')+'>'}
 function area(label,id,v=''){return '<label for="'+id+'">'+label+'</label><textarea id="'+id+'">'+esc(v)+'</textarea>'}
 const val=id=>$(id).value,check=id=>$(id).checked;
 async function normalizePhoto(file,max=1000,maxBytes=390000){let bmp=await createImageBitmap(file),canvas=document.createElement('canvas');try{let scale=Math.min(1,max/Math.max(bmp.width,bmp.height));for(let i=0;i<8;i++){canvas.width=Math.max(1,Math.round(bmp.width*scale));canvas.height=Math.max(1,Math.round(bmp.height*scale));let ctx=canvas.getContext('2d');ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bmp,0,0,canvas.width,canvas.height);for(let quality of [.82,.7,.56,.42]){let image=canvas.toDataURL('image/jpeg',quality);if(image.length<=maxBytes)return image}scale*=.8}throw Error('Impossible de redimensionner cette photo.')}finally{bmp.close()}}
@@ -69,7 +19,7 @@ async function photo(id,old=''){let input=$(id),f=input?.files[0];return f?norma
 
 function render(){if(!data)return;closeRepeatOrder();renderNav();let p=data.products,o=data.orders,c=data.config;let html='<h2>'+tab+'</h2>';
 if(tab==='Tableau de bord'){let delivered=o.filter(x=>x.status==='Livrée'),card=(label,n,action='',extra='')=>'<button class="dashboard-tile '+extra+'" '+(action?'onclick="'+action+'"':'disabled')+'><span>'+esc(label)+'</span><strong>'+esc(n)+'</strong>'+(action?'<i>→</i>':'')+'</button>';html+='<section class="dash-section"><h3>Produits</h3><div class="dash-grid">'+card('Total des produits',p.length,"go('Produits')",'dash-main')+c.categories.map((cat,i)=>card(cat.title,p.filter(x=>x.cat===cat.name).length,'dashboardCategory('+i+')')).join('')+'</div></section><section class="dash-section"><h3>Commandes</h3><div class="dash-grid">'+card('Total des commandes',o.length,"go('Commandes')",'dash-main')+statuses.map((st,i)=>card('Commandes '+st.toLowerCase(),o.filter(x=>x.status===st).length,'dashboardOrders('+i+')','order-status-'+i)).join('')+card('Chiffre d’affaires livré',money(delivered.reduce((s,x)=>s+x.total,0)),"dashboardOrders(3)")+'</div></section><section class="dash-section"><h3>Fréquentation <span class="live-dot"></span></h3><div class="dash-grid"><div class="dashboard-tile"><span>Visiteurs en ligne</span><strong id="trafficActive">—</strong><small>Actifs dans les 90 dernières secondes</small></div><div class="dashboard-tile"><span>Visiteurs sur 24 h</span><strong id="trafficToday">—</strong><small>Navigateurs distincts, estimation</small></div></div><p class="muted">Statistiques à partir de cette mise à jour, hors administration.</p></section>'+'<div class="box"><h3>Ventes livrées</h3><div class="toolbar"><button onclick="chart(1)">Jour</button><button onclick="chart(7)">Semaine</button><button onclick="chart(30)">Mois</button></div><div id="chart"></div></div><div class="box"><h3>Produits les plus vendus</h3>'+table(['Produit','Quantité'],Object.entries(delivered.flatMap(x=>x.items).reduce((m,i)=>(m[i.name]=(m[i.name]||0)+i.qty,m),{})).sort((a,b)=>b[1]-a[1]).map(([n,q])=>'<tr><td>'+esc(n)+'</td><td>'+q+'</td></tr>'))+'</div>'}
-if(tab==='Produits'){html+=catalogNav();if(catalogView==='categories')html+=categoryEditor(c.categories);else if(catalogView==='brands')html+=catalogBrands(c);else if(catalogView==='order')html+=orderWorkspace();else{html+=catalogContext();html+='<div class="notice">Renseigne les stocks réels avant d’accepter des commandes.</div><div class="toolbar"><button class="primary" onclick="openProduct()">+ Ajouter un produit</button></div>';if(edit!==null)html+=productEditorForm(edit);html+=productCardGrid(p,c)}}
+if(tab==='Produits'){html+=catalogNav();if(catalogView==='categories')html+=categoryEditor(c.categories);else if(catalogView==='brands')html+=catalogBrands(c);else if(catalogView==='gifts'||catalogView==='home-selection')html+=curatedProductEditor(catalogView==='gifts');else if(catalogView==='order')html+=orderWorkspace();else{html+=catalogContext();html+='<div class="toolbar"><button class="primary" onclick="openProduct()">+ Ajouter un produit</button></div>';if(edit!==null)html+=productEditorForm(edit);html+=productCardGrid(p,c)}}
 if(tab==='Commandes'){html+='<div class="toolbar"><button onclick="dashboardOrders(-1)">Toutes les commandes</button>'+statuses.map((st,i)=>'<button class="'+(orderFilter===st?'primary':'')+'" onclick="dashboardOrders('+i+')">'+esc(st)+' ('+o.filter(x=>x.status===st).length+')</button>').join('')+'</div>';html+='<div class="box"><label for="orderSearch">Rechercher une commande</label><input id="orderSearch" placeholder="Référence, nom ou téléphone" value="'+esc(orderSearch)+'" oninput="orderSearch=this.value;renderOrderResults()"></div><div id="orderResults">'+orderResults()+'</div>';}
 if(tab==='Espace publicitaire')html+=advertEditor(c);
 if(tab==='État de la boutique')html+=availabilityEditor(c);
@@ -79,11 +29,11 @@ if(tab==='Livraisons')html+='<div class="notice"><strong>E-com Delivery · dépa
 if(tab==='Clients')html+='<div class="toolbar"><button onclick="exportClients()">Exporter les clients CSV</button><button onclick="exportNewsletter()">Exporter newsletter CSV</button></div>'+table(['Client','Téléphone','Wilaya','Commandes'],Object.values(o.reduce((m,x)=>{let a=m[x.phone]||{name:x.name,phone:x.phone,wilaya:x.wilaya,count:0};a.count++;m[x.phone]=a;return m},{})).map(x=>'<tr><td>'+esc(x.name)+'</td><td>'+esc(data.config.categories.find(c=>c.name===x.cat)?.title||x.cat)+(x.sub?'<br><small>'+esc(x.sub)+'</small>':'')+'</td><td>'+esc(x.phone)+'</td><td>'+esc(x.wilaya)+'</td><td>'+x.count+'</td></tr>'))+'<h3>Newsletter</h3>'+table(['Email','Date'],data.newsletter.map(x=>'<tr><td>'+esc(x.email)+'</td><td>'+esc(x.created)+'</td></tr>'));
 if(tab==='Apparence')html+=appearanceEditor();
 if(tab==='Traductions')html+=translationEditor();
-if(tab==='Paramètres'){queueMicrotask(()=>{if($('paginationMode'))previewPagination()})}if(tab==='Paramètres')html+=workSessionEditor()+'<div class="box"><h3>Pagination du catalogue</h3><p class="muted">Réglage appliqué à chaque catégorie et sous-catégorie. Les variantes comptent comme un seul produit.</p><label for="paginationMode">Mode de pagination</label><select id="paginationMode" onchange="previewPagination()"><option value="size" '+(c.cataloguePaginationMode!=='pages'?'selected':'')+'>Nombre de produits par page</option><option value="pages" '+(c.cataloguePaginationMode==='pages'?'selected':'')+'>Nombre de pages souhaité</option></select><div id="paginationSize"><label for="pageSize">Produits par page (1 à 400)</label><input id="pageSize" type="number" min="1" max="400" value="'+esc(c.cataloguePageSize||20)+'" oninput="previewPagination()"></div><div id="paginationPages"><label for="targetPages">Nombre de pages souhaité (1 à 400)</label><input id="targetPages" type="number" min="1" max="400" value="'+esc(c.catalogueTargetPages||2)+'" oninput="previewPagination()"></div><div id="paginationPreview"></div><button class="primary" onclick="savePagination()">Enregistrer la pagination</button></div><div class="box">'+field('Téléphone','phone',c.phone)+field('E-mail','email',c.email)+field('Adresse','address',c.address)+field('Réseaux sociaux','social',c.social)+area('Conditions de vente','terms',c.terms)+field('Couleur principale','color',c.color,'color')+'<label>Logo</label><input id="logo" type="file" accept="image/*"><div class="toolbar"><button class="primary" onclick="saveSettings()">Enregistrer</button></div><p class="muted">Accès réservé au compte ChatGPT propriétaire. Aucun mot de passe dans le code.</p></div>';
-$('app').innerHTML=html;updateWorkCountdown();if(tab==='État de la boutique')initAvailabilityPreview();if(tab==='Apparence')initAppearance();if(tab==='Espace publicitaire'){renderAds();initAdPreview();}if(tab==='Traductions')renderTranslationRows();if(tab==='Tableau de bord'){chart(7);refreshTraffic()}if(tab==='Produits'&&catalogView==='order')initOrderWorkspace();if(tab==='Produits'&&catalogView==='products'&&edit!==null){placeProductEditor();initializeProductEditor()}}
+if(tab==='Paramètres'){queueMicrotask(()=>{if($('paginationMode'))previewPagination()})}if(tab==='Paramètres')html+='<div class="box"><h3>Pagination du catalogue</h3><p class="muted">Réglage appliqué à chaque catégorie et sous-catégorie. Les variantes comptent comme un seul produit.</p><label for="paginationMode">Mode de pagination</label><select id="paginationMode" onchange="previewPagination()"><option value="size" '+(c.cataloguePaginationMode!=='pages'?'selected':'')+'>Nombre de produits par page</option><option value="pages" '+(c.cataloguePaginationMode==='pages'?'selected':'')+'>Nombre de pages souhaité</option></select><div id="paginationSize"><label for="pageSize">Produits par page (1 à 400)</label><input id="pageSize" type="number" min="1" max="400" value="'+esc(c.cataloguePageSize||20)+'" oninput="previewPagination()"></div><div id="paginationPages"><label for="targetPages">Nombre de pages souhaité (1 à 400)</label><input id="targetPages" type="number" min="1" max="400" value="'+esc(c.catalogueTargetPages||2)+'" oninput="previewPagination()"></div><div id="paginationPreview"></div><button class="primary" onclick="savePagination()">Enregistrer la pagination</button></div><div class="box">'+field('Téléphone','phone',c.phone)+field('E-mail','email',c.email)+field('Adresse','address',c.address)+field('Réseaux sociaux','social',c.social)+area('Conditions de vente','terms',c.terms)+field('Couleur principale','color',c.color,'color')+'<label>Logo</label><input id="logo" type="file" accept="image/*"><div class="toolbar"><button class="primary" onclick="saveSettings()">Enregistrer</button></div><p class="muted">Accès réservé au compte ChatGPT propriétaire. Aucun mot de passe dans le code.</p></div>';
+$('app').innerHTML=html;if(tab==='Produits'&&catalogView==='categories')updateHomeTilePreview();if(tab==='État de la boutique')initAvailabilityPreview();if(tab==='Apparence')initAppearance();if(tab==='Espace publicitaire'){renderAds();initAdPreview();}if(tab==='Traductions')renderTranslationRows();if(tab==='Tableau de bord'){chart(7);refreshTraffic()}if(tab==='Produits'&&catalogView==='order')initOrderWorkspace();if(tab==='Produits'&&catalogView==='products'&&edit!==null){placeProductEditor();initializeProductEditor()}}
 function chart(days){let o=data.orders.filter(x=>x.status==='Livrée'),b=[];for(let i=6;i>=0;i--){let end=Date.now()-i*days*864e5,start=end-days*864e5;b.push({label:new Date(start).toLocaleDateString('fr-FR'),total:o.filter(x=>Date.parse(x.created)>start&&Date.parse(x.created)<=end).reduce((s,x)=>s+x.total,0)})}let max=Math.max(1,...b.map(x=>x.total));$('chart').innerHTML=b.map(x=>'<div class="chartrow"><span>'+x.label+'</span><div class="bar" style="width:'+100*x.total/max+'%"></div><span>'+money(x.total)+'</span></div>').join('')}
 function productEditorForm(q){
- return '<div class="box edit"><h3>Fiche produit</h3><div class="formgrid"><div>'+field('Nom','name',q.name)+field('Marque','brand',q.brand)+categoryFields(q)+'</div><div>'+field('Prix final de vente (DA)','price',q.price,'number')+field('Ancien prix avant réduction (DA) — facultatif','originalPrice',q.originalPrice||'', 'number')+'<div class="promo-preview" id="promoPreview"></div>'+field('Prix d’achat DA','cost',q.cost,'number')+field('Quantité','stock',q.stock,'number')+'<label>Marge unitaire : '+money(q.price-q.cost)+'</label><label><input id="visible" type="checkbox" '+(q.visible?'checked':'')+'> Visible</label><label><input id="featured" type="checkbox" '+(q.featured?'checked':'')+'> Mis en avant <small title="Priorité dans le catalogue général">ⓘ</small></label></div><div class="wide">'+area('Description','desc',q.desc)+area('Étiquettes de caractéristiques (une par ligne)','specs',q.specs)+ '<div id="productPhotoEditor"></div><h3>Variantes</h3><label>Type de variante</label><select id="variantKind"><option value="color">Coloris</option><option value="size" '+(q.variantKind==='size'?'selected':'')+'>Taille</option><option value="matrix" '+(q.variantKind==='matrix'?'selected':'')+'>Taille + couleur</option></select><div id="variants"></div><button onclick="addVariant()">+ Variante</button></div></div><div class="toolbar"><button class="primary" id="saveProductButton" onclick="saveProduct()" '+(productSaveDeadline?'disabled':'')+'>Enregistrer</button><span id="productSaveStatus" class="muted" role="status">'+productSaveMessage()+'</span><button onclick="closeProductEditor()">Annuler</button></div></div>';
+ return '<div class="box edit"><h3>Fiche produit</h3><div class="formgrid"><div>'+field('Nom','name',q.name)+field('Marque','brand',q.brand)+categoryFields(q)+'</div><div>'+field('Prix final de vente (DA)','price',q.price,'number')+field('Ancien prix avant réduction (DA) — facultatif','originalPrice',q.originalPrice||'', 'number')+'<div class="promo-preview" id="promoPreview"></div>'+field('Prix d’achat DA','cost',q.cost,'number')+'<label>Marge unitaire : '+money(q.price==null?null:q.price-q.cost)+'</label><label><input id="visible" type="checkbox" '+(q.visible?'checked':'')+'> Visible</label><label><input id="featured" type="checkbox" '+(q.featured?'checked':'')+'> Mis en avant <small title="Priorité dans le catalogue général">ⓘ</small></label></div><div class="wide">'+area('Description','desc',q.desc)+area('Étiquettes de caractéristiques (une par ligne)','specs',q.specs)+ '<div id="productPhotoEditor"></div><h3>Variantes</h3><label>Type de variante</label><select id="variantKind"><option value="color">Coloris</option><option value="size" '+(q.variantKind==='size'?'selected':'')+'>Taille</option><option value="matrix" '+(q.variantKind==='matrix'?'selected':'')+'>Taille + couleur</option></select>'+field('Libellé affiché au client (facultatif)','variantLabel',q.variantLabel)+'<div id="variants"></div><button onclick="addVariant()">+ Variante</button></div></div><div class="toolbar"><button class="primary" id="saveProductButton" onclick="saveProduct()" '+(productSaveDeadline?'disabled':'')+'>Enregistrer</button><span id="productSaveStatus" class="muted" role="status">'+productSaveMessage()+'</span><button onclick="closeProductEditor()">Annuler</button></div></div>';
 }
 function initializeProductEditor(){
  renderProductPhotos();
@@ -158,12 +108,19 @@ function productCardGrid(products,config){
  if(!cards.length)return '<p class="muted">Aucun produit dans cette sélection.</p>';
  return '<div class="admin-product-collection"><div class="admin-product-grid">'+cards.map(product=>{
   const index=products.indexOf(product);
-  const price=(product.originalPrice>product.price?'<del>'+money(product.originalPrice)+'</del> ':'')+money(product.price);
+  const offers=product.variants?.length?product.variants:[product];
+  const prices=offers.filter(offer=>offer.price!=null).map(offer=>offer.price);
+  const missingPrices=offers.length-prices.length;
+  const price=prices.length?(offers.length>1?money(Math.min(...prices))+
+   (Math.min(...prices)!==Math.max(...prices)?' à '+money(Math.max(...prices)):''):
+   (product.originalPrice>product.price?'<del>'+money(product.originalPrice)+'</del> ':'')+money(product.price)):'';
+  const priceWarning=missingPrices===0?'':(!prices.length?'Prix manquant':missingPrices===1?
+   '1 variante sans prix':missingPrices+' variantes sans prix');
   const photo=product.img?'<img loading="lazy" decoding="async" alt="" src="'+esc(product.img)+'">':'';
-  return '<article class="admin-product-card" data-admin-product="'+esc(product.id)+'">'+
+  return '<article class="admin-product-card'+(priceWarning?' admin-price-missing':'')+'" data-admin-product="'+esc(product.id)+'">'+
    '<div class="admin-product-photo">'+photo+'</div><div class="admin-product-info"><h3>'+esc(product.name)+'</h3>'+
-   '<dl><div><dt>Prix</dt><dd>'+price+'</dd></div><div><dt>Stock</dt><dd>'+esc(product.stock)+'</dd></div>'+
-   '<div><dt>Marge</dt><dd>'+money(product.price-product.cost)+'</dd></div></dl>'+
+   '<dl><div><dt>Prix</dt><dd>'+price+(priceWarning?' <span class="admin-price-warning">'+priceWarning+'</span>':'')+'</dd></div>'+
+   '<div><dt>Marge</dt><dd>'+money(product.price==null?null:product.price-product.cost)+'</dd></div></dl>'+
    inlineCategory(product,index)+
    '<div class="admin-product-actions"><button type="button" data-edit-product onclick="openProduct('+index+')">Modifier</button>'+
    '<button type="button" class="danger" onclick="removeProduct('+index+')">Supprimer</button></div></div></article>';
@@ -207,14 +164,14 @@ function closeProductEditor(){
 function openProduct(i){
  const row=i===undefined?null:adminProductRow(data.products[i].id);
  productEditPosition=row?{id:data.products[i].id,top:row.getBoundingClientRect().top,y:scrollY}:null;
- edit=i===undefined?{id:'',name:'',brand:catalogBrand||'',cat:catalogCategory||data.config.categories[0]?.name||'',sub:catalogSub||'',price:null,cost:0,stock:0,img:'',desc:'',specs:'',visible:true,featured:false,variants:[],photos:[]}:structuredClone(data.products[i]);
+ edit=i===undefined?{id:'',name:'',brand:catalogBrand||'',cat:catalogCategory||data.config.categories[0]?.name||'',sub:catalogSub||'',price:null,cost:0,img:'',desc:'',specs:'',visible:true,featured:false,variants:[],photos:[]}:structuredClone(data.products[i]);
  render();
  if(row)restoreProductPosition(productEditPosition,false);
  else requestAnimationFrame(()=>document.querySelector('.box.edit')?.scrollIntoView({block:'start'}));
 }
-function renderVariants(){let root=$('variants');if(!root)return;root.innerHTML=edit.variants.map((v,i)=>'<section class="variant-editor"><div class="variant-editor-head"><b>Variante '+(i+1)+'</b><button type="button" class="danger" onclick="removeVariant('+i+')">Supprimer</button></div><div class="variant-editor-grid"><div>'+field('Nom de la variante','vname'+i,v.name)+field('Taille / format','vsize'+i,v.size||'')+field('Nom du coloris','vcolorname'+i,v.colorName||'')+'<label><input type="checkbox" id="vavailable'+i+'" '+(v.available!==false?'checked':'')+'> Variante disponible</label>'+field('Couleur','vcolor'+i,v.color||'#888888','color')+'</div><div>'+field('Prix (DA)','vprice'+i,v.price,'number')+field('Stock','vstock'+i,v.stock,'number')+field('Ancien prix','vold'+i,v.originalPrice||'','number')+field('Prix d’achat','vcost'+i,v.cost||0,'number')+'</div><div><label>Photo de la variante</label>'+productPhotoTile(v.img,'variant',i)+'<input type="file" id="vimg'+i+'" accept="image/*" onchange="uploadVariantPhoto(this,'+i+')"></div></div></section>').join('')}
-function syncVariants(){edit.variants.forEach((v,i)=>{if(!$('vname'+i))return;v.name=val('vname'+i);v.size=val('vsize'+i);v.colorName=val('vcolorname'+i);v.available=check('vavailable'+i);v.color=val('vcolor'+i);v.price=val('vprice'+i).trim()===''?null:Number(val('vprice'+i));v.stock=Number(val('vstock'+i));v.originalPrice=Number(val('vold'+i));v.cost=Number(val('vcost'+i))})}
-function addVariant(){syncVariants();edit.variants.push({name:'',color:'#888888',price:val('price').trim()===''?null:Number(val('price')),stock:0,img:''});renderVariants()}
+function renderVariants(){let root=$('variants');if(!root)return;root.innerHTML=edit.variants.map((v,i)=>'<section class="variant-editor"><div class="variant-editor-head"><b>Variante '+(i+1)+'</b><button type="button" class="danger" onclick="removeVariant('+i+')">Supprimer</button></div><div class="variant-editor-grid"><div>'+field('Nom de la variante','vname'+i,v.name)+field('Taille / format','vsize'+i,v.size||'')+field('Nom du coloris','vcolorname'+i,v.colorName||'')+'<label><input type="checkbox" id="vavailable'+i+'" '+(v.available!==false?'checked':'')+'> Variante disponible</label>'+field('Couleur','vcolor'+i,v.color||'#888888','color')+'</div><div>'+field('Prix (DA)','vprice'+i,v.price,'number')+field('Ancien prix','vold'+i,v.originalPrice||'','number')+field('Prix d’achat','vcost'+i,v.cost||0,'number')+'</div><div><label>Photo de la variante</label>'+productPhotoTile(v.img,'variant',i)+'<input type="file" id="vimg'+i+'" accept="image/*" onchange="uploadVariantPhoto(this,'+i+')"></div></div></section>').join('')}
+function syncVariants(){edit.variants.forEach((v,i)=>{if(!$('vname'+i))return;v.name=val('vname'+i);v.size=val('vsize'+i);v.colorName=val('vcolorname'+i);v.available=check('vavailable'+i);v.color=val('vcolor'+i);v.price=val('vprice'+i).trim()===''?null:Number(val('vprice'+i));v.originalPrice=Number(val('vold'+i));v.cost=Number(val('vcost'+i))})}
+function addVariant(){syncVariants();edit.variants.push({name:'',color:'#888888',price:val('price').trim()===''?null:Number(val('price')),img:''});renderVariants()}
 function removeVariant(i){syncVariants();edit.variants.splice(i,1);renderVariants()}
 async function uploadVariantPhoto(input,i){try{let f=input.files[0];if(!f)return;input.disabled=true;let im=await normalizePhoto(f,850);syncVariants();edit.variants[i].img=im;renderVariants()}catch(e){$('error').textContent=e.message;input.disabled=false}}
 function productSaveMessage(){
@@ -237,7 +194,7 @@ async function saveProduct(){
  const position=productEditPosition;
  let saved=false;
  try{
-  await act(async()=>{let q={...edit};for(let k of ['name','brand','cat','sub','desc','specs'])q[k]=val(k);for(let k of ['originalPrice','cost','stock'])q[k]=Number(val(k));q.price=val('price').trim()===''?null:Number(val('price'));if(q.originalPrice&&q.originalPrice<=q.price)throw Error('L’ancien prix doit être supérieur au prix final.');q.variantKind=val('variantKind');q.hoverPhoto=edit.hoverPhoto||'none';q.hoverImage=edit.hoverImage||'';q.visible=check('visible');q.featured=check('featured');for(let i=0;i<q.variants.length;i++){let v=q.variants[i];v.name=val('vname'+i);v.size=val('vsize'+i);v.colorName=val('vcolorname'+i);v.available=check('vavailable'+i);if(q.variantKind==='matrix'&&v.size&&v.colorName)v.name=v.size+' — '+v.colorName;v.color=val('vcolor'+i);v.price=val('vprice'+i).trim()===''?null:Number(val('vprice'+i));v.stock=Number(val('vstock'+i));v.originalPrice=Number(val('vold'+i));v.cost=Number(val('vcost'+i));v.img=await photo('vimg'+i,v.img)}await api('product','POST',q);saved=true;edit=null;productEditPosition=null});
+  await act(async()=>{let q={...edit};for(let k of ['name','brand','cat','sub','desc','specs','variantLabel'])q[k]=val(k);for(let k of ['originalPrice','cost'])q[k]=Number(val(k));q.price=val('price').trim()===''?null:Number(val('price'));if(q.originalPrice&&q.originalPrice<=q.price)throw Error('L’ancien prix doit être supérieur au prix final.');q.variantKind=val('variantKind');q.hoverPhoto=edit.hoverPhoto||'none';q.hoverImage=edit.hoverImage||'';q.visible=check('visible');q.featured=check('featured');for(let i=0;i<q.variants.length;i++){let v=q.variants[i];v.name=val('vname'+i);v.size=val('vsize'+i);v.colorName=val('vcolorname'+i);v.available=check('vavailable'+i);if(q.variantKind==='matrix'&&v.size&&v.colorName)v.name=v.size+' — '+v.colorName;v.color=val('vcolor'+i);v.price=val('vprice'+i).trim()===''?null:Number(val('vprice'+i));v.originalPrice=Number(val('vold'+i));v.cost=Number(val('vcost'+i));v.img=await photo('vimg'+i,v.img)}await api('product','POST',q);saved=true;edit=null;productEditPosition=null});
   if(saved&&storefrontProductId)parent.postMessage({type:'CEBO_PRODUCT_EDIT_SAVED'},location.origin);
   if(saved&&tab==='Produits'&&catalogView==='products'&&!edit)restoreProductPosition(position);
  }finally{
@@ -289,8 +246,8 @@ function categoryFields(q){let cats=data.config.categories;return '<label>Catég
 function subOptions(cat,selected){return '<option value="">Aucune / catégorie principale</option>'+((cat?.subs)||[]).map(s=>'<option '+(s===selected?'selected':'')+' value="'+esc(s)+'">'+esc(s)+'</option>').join('')}
 function refreshSubs(selected){$('sub').innerHTML=subOptions(data.config.categories.find(c=>c.name===val('cat')),selected)}
 function previewDiscount(){let a=Number(val('originalPrice')),b=Number(val('price'));$('promoPreview').innerHTML=val('price')!==''&&a>b&&b>=0?'<del>'+money(a)+'</del> <strong>'+money(b)+'</strong> <span class="discount">−'+Math.round(100*(a-b)/a)+' %</span>':'<span class="muted">Aucune réduction affichée</span>'}
-function catalogNav(){return '<div class="catalog-tabs"><button class="'+(catalogView==='products'?'active':'')+'" onclick="showCatalog(0)">Tous les produits</button><button class="'+(catalogView==='categories'?'active':'')+'" onclick="showCatalog(1)">Catégories</button><button class="'+(catalogView==='brands'?'active':'')+'" onclick="showCatalog(2)">Marques</button></div>'}
-function showCatalog(i){if(catalogView==='order'){if(!canLeaveOrder())return;reorderState=null;history.replaceState(null,'','/admin')}catalogView=['products','categories','brands'][i];catalogCategory='';catalogSub='';catalogBrand='';edit=null;render()}
+function catalogNav(){return '<div class="catalog-tabs"><button class="'+(catalogView==='products'?'active':'')+'" onclick="showCatalog(0)">Tous les produits</button><button class="'+(catalogView==='categories'?'active':'')+'" onclick="showCatalog(1)">Catégories</button><button class="'+(catalogView==='brands'?'active':'')+'" onclick="showCatalog(2)">Marques</button><button class="'+(catalogView==='gifts'?'active':'')+'" onclick="showCatalog(3)">Idées cadeaux</button><button class="'+(catalogView==='home-selection'?'active':'')+'" onclick="showCatalog(4)">Sélection d’accueil</button></div>'}
+function showCatalog(i){if(catalogView==='order'){if(!canLeaveOrder())return;reorderState=null;history.replaceState(null,'','/admin')}catalogView=['products','categories','brands','gifts','home-selection'][i];catalogCategory='';catalogSub='';catalogBrand='';edit=null;render()}
 function catalogContext(){if(!catalogCategory&&!catalogBrand)return '<div class="catalog-context"><button onclick="openOrderEditor()">↕ Réorganiser le catalogue</button></div>';let c=data.config.categories.find(x=>x.name===catalogCategory);return '<div class="catalog-context"><button onclick="showCatalog('+(catalogBrand?2:1)+')">← Retour</button><strong>'+esc(c?.title||catalogBrand)+(catalogSub?' / '+esc(catalogSub):'')+'</strong>'+(catalogCategory?'<button onclick="openCategoryPicker()">+ Ajouter des produits</button><button onclick="openOrderEditor()">↕ Modifier l’ordre</button>':'')+'<span class="muted">'+data.products.filter(p=>catalogMembership(p,catalogCategory,catalogSub,data.config)&&(!catalogBrand||p.brand===catalogBrand)).length+' produit(s)</span></div>'}
 function openCategoryProducts(i,j,create=false){let c=data.config.categories[i];catalogCategory=c.name;catalogSub=j<0?'':c.subs[j];catalogBrand='';catalogView='products';edit=null;if(create){render();openCategoryPicker()}else render()}
 function adminSubcategoryRows(category,index,shown){
@@ -305,7 +262,163 @@ function adminSubcategoryRows(category,index,shown){
   (hidden.length?'<details><summary>Sous-catégories sans produit visible ('+hidden.length+')</summary>'+
    hidden.map(name=>row(name)).join('')+'</details>':'');
 }
-function categoryEditor(cats){return '<div class="box"><div class="toolbar"><h3>Catégories</h3><button class="primary" onclick="editCategory(-1)">+ Nouvelle catégorie</button></div><p class="muted">L’ordre des catégories ici est celui du menu des trois barres. Les sous-catégories sans article visible sont masquées pour les clients.</p><div class="box"><h3>Vignettes de l’accueil</h3><label for="categoryTileSize">Taille des vignettes : <span id="categoryTileValue">'+(data.config.categoryTileSize||165)+'</span> px</label><input id="categoryTileSize" type="range" min="120" max="280" value="'+(data.config.categoryTileSize||165)+'" oninput="document.getElementById(\'categoryTileValue\').textContent=this.value;document.getElementById(\'adminCategoryPreview\').style.setProperty(\'--tile-size\',this.value+\'px\')"><div id="adminCategoryPreview" class="admin-category-preview" style="--tile-size:'+(data.config.categoryTileSize||165)+'px">'+cats.map(c=>'<div><img src="'+esc(c.image||'/hero.jpg')+'" alt=""><span>'+esc(c.title)+'</span></div>').join('')+'</div><button class="primary" onclick="saveConfig({categoryTileSize:Number(val(\'categoryTileSize\'))})">Enregistrer la taille</button></div><div class="category-tree">'+cats.map((c,i)=>{const shown=storefrontSubcategories(c,data.products,data.config);return '<details class="category-accordion"><summary><img class="category-admin-thumb" src="'+esc(c.image||'/hero.jpg')+'" alt=""><strong>'+esc(c.title)+'</strong><span class="category-count">'+data.products.filter(p=>catalogMembership(p,c.name,'',data.config)).length+' produit(s)</span><span class="chevron">⌄</span></summary><div class="category-content"><div class="toolbar"><button onclick="openCategoryProducts('+i+',-1)">Voir tous les produits</button><button class="primary" onclick="openCategoryProducts('+i+',-1,true)">+ Ajouter un produit</button></div><div class="subcategory-list">'+adminSubcategoryRows(c,i,shown)+'</div><div class="toolbar category-order"><button type="button" onclick="moveCategory('+i+',-1)" '+(i===0?'disabled':'')+'>↑ Monter la catégorie</button><button type="button" onclick="moveCategory('+i+',1)" '+(i===cats.length-1?'disabled':'')+'>↓ Descendre la catégorie</button><button type="button" onclick="editCategory('+i+')">Modifier / ajouter une sous-catégorie</button><button class="danger" onclick="removeCategory('+i+')">Supprimer</button></div></div></details>'}).join('')+'</div><div id="categoryEdit"></div></div>'}
+function categoryEditor(cats){return '<div class="box"><div class="toolbar"><h3>Catégories</h3><button class="primary" onclick="editCategory(-1)">+ Nouvelle catégorie</button></div><p class="muted">L’ordre des catégories ici est celui du menu des trois barres. Les sous-catégories sans article visible sont masquées pour les clients.</p>' + homeTileEditor() + '<div class="category-tree">'+cats.map((c,i)=>{const shown=storefrontSubcategories(c,data.products,data.config);return '<details class="category-accordion"><summary><img class="category-admin-thumb" src="'+esc(c.image||'/hero.jpg')+'" alt=""><strong>'+esc(c.title)+'</strong><span class="category-count">'+data.products.filter(p=>catalogMembership(p,c.name,'',data.config)).length+' produit(s)</span><span class="chevron">⌄</span></summary><div class="category-content"><div class="toolbar"><button onclick="openCategoryProducts('+i+',-1)">Voir tous les produits</button><button class="primary" onclick="openCategoryProducts('+i+',-1,true)">+ Ajouter un produit</button></div><div class="subcategory-list">'+adminSubcategoryRows(c,i,shown)+'</div><div class="toolbar category-order"><button type="button" onclick="moveCategory('+i+',-1)" '+(i===0?'disabled':'')+'>↑ Monter la catégorie</button><button type="button" onclick="moveCategory('+i+',1)" '+(i===cats.length-1?'disabled':'')+'>↓ Descendre la catégorie</button><button type="button" onclick="editCategory('+i+')">Modifier / ajouter une sous-catégorie</button><button class="danger" onclick="removeCategory('+i+')">Supprimer</button></div></div></details>'}).join('')+giftCategoryRow()+'</div><div id="categoryEdit"></div></div>'}
+function giftCategoryRow(){
+ const config=data.config;
+ const title=ceBoTheme(config).copy.giftTitle;
+ const ids=config.giftProductIds||[];
+ const selected=data.products.filter(product=>ids.includes(product.id));
+ const image=config.giftCoverImage||HomeTiles.giftCover(selected,ids)||'/hero.jpg';
+ return '<details class="category-accordion"><summary><img class="category-admin-thumb" src="'+esc(image)+'" alt="">'+
+  '<strong>'+esc(title)+'</strong><span class="category-count">'+selected.length+' produit(s)</span><span class="chevron">⌄</span></summary>'+
+  '<div class="category-content"><div class="toolbar"><button type="button" class="primary" onclick="showCatalog(3)">'+
+  'Modifier la rubrique et ses produits</button></div></div></details>';
+}
+function homeTileEditor(){
+ const categories = HomeTiles.categoriesWithGifts(data.config.categories);
+ const selected = HomeTiles.dominantCategories(data.config,categories);
+ const fieldsets = [['mobile','Téléphone'],['desktop','Ordinateur']].map(([device,title])=>
+  '<fieldset><legend>'+title+'</legend>'+
+  categories.map(({name,title})=>'<label class="home-tile-choice"><input type="checkbox" name="'+device+'" value="'+
+   esc(name)+'" '+(selected[device].includes(name)?'checked':'')+'><span>'+esc(title)+'</span></label>').join('')+'</fieldset>'
+ ).join('');
+ return '<form id="homeTileEditor" class="box" oninput="updateHomeTilePreview()" onsubmit="saveHomeTileDominance(event)">'+
+  '<h3>Vignettes de l’accueil</h3><p class="muted">Coche les catégories qui doivent prendre toute la largeur. Décoche-les toutes pour garder des vignettes de taille normale.</p>'+
+  '<div class="home-tile-fields">'+fieldsets+'</div>'+
+  '<label for="homeTileDevice">Aperçu client</label><select id="homeTileDevice" onchange="updateHomeTilePreview()">'+
+  '<option value="mobile">Téléphone</option><option value="desktop">Ordinateur</option></select>'+
+  '<div class="home-tile-preview-scroll"><iframe id="homeTilePreview" title="Aperçu des vignettes de l’accueil" sandbox="allow-same-origin" onload="updateHomeTilePreview()"></iframe></div>'+
+  '<div class="toolbar"><button id="saveHomeTiles" class="primary" type="submit">Enregistrer les catégories dominantes</button>'+
+  '<p id="homeTileStatus" role="status"></p></div></form>';
+}
+function readHomeTileDominance(){
+ const form = new FormData($('homeTileEditor'));
+ return {mobile:form.getAll('mobile'),desktop:form.getAll('desktop')};
+}
+function updateHomeTilePreview(){
+ const frame = $('homeTilePreview');
+ if(!frame)return;
+ frame.style.width = val('homeTileDevice')==='mobile' ? '390px' : '1100px';
+ const tiles = frame.contentDocument?.getElementById('homeCategories');
+ const categories = HomeTiles.categoriesWithGifts(data.config.categories);
+ if(tiles){
+  HomeTiles.apply(tiles, {...data.config,homeTileDominance:readHomeTileDominance()}, categories);
+  return;
+ }
+ if(frame.hasAttribute('srcdoc'))return;
+ frame.srcdoc = '<!doctype html><html lang="fr"><meta charset="utf-8"><link rel="stylesheet" href="/mobile.css">'+
+  '<link rel="stylesheet" href="/storefront.css?v=20261206-photos-categories"><style>'+
+  ':root{--cebo-heading:Georgia,serif;--cebo-body:Arial,sans-serif}body{margin:0;padding:16px;background:#faf8f2;font:16px Arial,sans-serif}'+
+  '#homeCategories.home-categories{display:grid;margin-inline:auto}.category-tile span{display:flex;align-items:center;gap:6px}'+
+  '.category-tile img{display:block;box-shadow:0 5px 18px #30372d18}.category-all{grid-column:1/-1;justify-self:center;margin-top:10px;border:1px solid #394035}'+
+  'a{color:inherit;text-decoration:none}</style><div id="homeCategories" class="home-categories">'+
+  HomeTiles.markup(categories,data.products,{
+   escape:esc,giftProductIds:data.config.giftProductIds,giftCoverImage:data.config.giftCoverImage,
+   giftTitle:ceBoTheme(data.config).copy.giftTitle
+  })+'</div></html>';
+}
+async function saveHomeTileDominance(event){
+ event.preventDefault();
+ const button = $('saveHomeTiles'), status = $('homeTileStatus'), dominance = readHomeTileDominance();
+ button.disabled = true;
+ status.textContent = 'Enregistrement…';
+ try{
+  const saved = await api('home-tile-dominance','POST',{dominance});
+  data.config.homeTileDominance = saved.dominance;
+  status.textContent = 'Rendu client enregistré.';
+ }catch(error){
+  status.textContent = error.message;
+ }finally{
+  button.disabled = false;
+ }
+}
+function giftCategorySettings(){
+ const config=data.config, title=ceBoTheme(config).copy.giftTitle;
+ const cover=config.giftCoverImage||HomeTiles.giftCover(data.products,config.giftProductIds)||'/hero.jpg';
+ return '<form id="giftCategoryForm" class="box"><h3>Modifier la rubrique Idées cadeaux</h3>'+
+  '<label for="giftCategoryTitle">Nom de la rubrique</label><input id="giftCategoryTitle" required maxlength="100" value="'+esc(title)+'">'+
+  '<label for="giftCoverPhoto">Photo de la rubrique</label><img class="category-edit-photo" src="'+esc(cover)+'" alt="Aperçu de la photo">'+
+  '<input id="giftCoverPhoto" type="file" accept="image/*">'+
+  (config.giftCoverImage?'<label class="theme-check"><input id="giftCoverReset" type="checkbox"> Revenir à la photo automatique</label>':'')+
+  '<div class="toolbar"><button class="primary" type="submit">Enregistrer la rubrique</button>'+
+  '<p id="giftCategoryStatus" role="status"></p></div></form>';
+}
+async function saveGiftCategory(event){
+ event.preventDefault();
+ const form=event.target;
+ const button=form.querySelector('button[type="submit"]'),status=form.querySelector('[role="status"]');
+ if(button.disabled)return;
+ button.disabled=true;
+ status.textContent='Enregistrement…';
+ try{
+  const payload={title:val('giftCategoryTitle').trim()};
+  if(!payload.title)throw Error('Nom obligatoire.');
+  if($('giftCoverPhoto').files.length)payload.coverImage=await photo('giftCoverPhoto');
+  else if($('giftCoverReset')?.checked)payload.coverImage='';
+  const saved=await api('gift-category','POST',payload);
+  const config=data.config;
+  config.appearance={...config.appearance,copy:{...config.appearance?.copy,giftTitle:saved.title}};
+  config.giftCoverImage=saved.coverImage;
+  if(form.isConnected){
+   form.outerHTML=giftCategorySettings();
+   $('giftCategoryStatus').textContent='Rubrique enregistrée.';
+  }
+ }catch(error){status.textContent=error.message}
+ finally{button.disabled=false}
+}
+function curatedProductEditor(gifts){
+ const selected = new Set((gifts?data.config.giftProductIds:data.config.homeSelectionIds)||[]);
+ const products = data.products.slice().sort((a,b)=>Number(selected.has(b.id))-Number(selected.has(a.id)));
+ const title=gifts?'Idées cadeaux':'Sélection d’accueil';
+ const description=gifts?'Coche les produits à proposer dans le cadeau à ouvrir sur l’accueil.':'Choisis jusqu’à quatre articles à présenter sous les catégories de l’accueil.';
+ const automatic=!gifts&&!Array.isArray(data.config.homeSelectionIds);
+ return (gifts?giftCategorySettings():'')+'<form id="curatedProducts" class="box" data-selection="'+(gifts?'gifts':'home')+'"><h3>'+title+'</h3>'+
+  '<p class="muted">'+description+'</p>'+
+  (gifts?'':'<label class="theme-check"><input name="automatic" type="checkbox" '+(automatic?'checked':'')+'> Sélection automatique</label>')+
+  '<label for="curatedSearch">Rechercher un produit</label><input id="curatedSearch" type="search" oninput="searchCuratedProducts(this.value)">'+
+  '<div class="catalog-pick-list curated-product-list">'+products.map(product=>
+   '<label class="catalog-pick-row" data-search="'+esc(giftSearchText([product.name,product.brand,product.cat].join(' ')))+'">'+
+   '<input type="checkbox" name="products" value="'+esc(product.id)+'" '+(selected.has(product.id)?'checked':'')+(gifts?'':' onchange="this.form.elements.automatic.checked=false"')+'>'+
+   (product.img?'<img src="'+esc(product.img)+'" loading="lazy" alt="">':'')+
+   '<span>'+esc(product.name)+'<small>'+esc(product.visible?product.cat:'Masqué dans la boutique')+'</small></span></label>'
+  ).join('')+'</div>'+
+  '<div class="toolbar"><button class="primary" type="submit">Enregistrer la sélection</button>'+
+  '<p id="curatedProductStatus" role="status"></p></div></form>';
+}
+function giftSearchText(text){
+ return text.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'').trim();
+}
+function searchCuratedProducts(value){
+ const search = giftSearchText(value);
+ for(const row of $('curatedProducts').querySelectorAll('.catalog-pick-row')){
+  row.hidden = !row.dataset.search.includes(search);
+ }
+}
+$('app').addEventListener('submit',event=>{
+ const form=event.target;
+ if(form.id==='giftCategoryForm')saveGiftCategory(event);
+ if(form.id==='curatedProducts')saveCuratedProducts(event);
+});
+async function saveCuratedProducts(event){
+ event.preventDefault();
+ const form=event.target;
+ const button=form.querySelector('button[type="submit"]'),status=form.querySelector('[role="status"]');
+ if(button.disabled)return;
+ const gifts=form.dataset.selection==='gifts';
+ const values=new FormData(form);
+ const ids=!gifts&&values.has('automatic')?null:values.getAll('products');
+ button.disabled = true;
+ status.textContent = 'Enregistrement…';
+ try{
+  const saved = await api(gifts?'gift-products':'home-selection','POST',{ids});
+  data.config[gifts?'giftProductIds':'homeSelectionIds'] = saved.ids;
+  status.textContent = 'Sélection enregistrée.';
+ }catch(error){
+  status.textContent = error.message;
+ }finally{
+  button.disabled = false;
+ }
+}
 let catalogBrandNames=[];
 function catalogBrands(c){
  catalogBrandNames=[...new Set([...(c.brands||[]).map(b=>b.name),...data.products.map(p=>p.brand)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));
@@ -323,7 +436,7 @@ function editCategory(i){
  editor.innerHTML='<div class="box"><h3>'+(i<0?'Nouvelle catégorie':'Modifier '+esc(category.title))+'</h3>'+
   field('Nom de la catégorie','categoryTitle',category.title)+
   '<label for="categoryPhoto">Photo de la catégorie (accueil)</label><img id="categoryPhotoPreview" class="category-edit-photo" src="'+esc(category.image||'/hero.jpg')+'" alt="Aperçu"><input id="categoryPhoto" type="file" accept="image/*">'+
-  '<h4>Ordre dans le menu client</h4><p class="muted">Les numéros suivent le menu des trois barres. Une sous-catégorie sans article visible n’a pas de numéro.</p><div id="subRows" data-category="'+esc(category.name||'')+'">'+(category.subs.length?category.subs:['']).map(subRow).join('')+'</div>'+
+  '<h4>Ordre dans le menu client</h4><p class="muted">Pour renommer une sous-catégorie, modifie son nom sur la même ligne. Ses produits suivront automatiquement. Une sous-catégorie sans article visible n’a pas de numéro.</p><div id="subRows" data-category="'+esc(category.name||'')+'">'+(category.subs.length?category.subs:['']).map(subRow).join('')+'</div>'+
   '<button type="button" onclick="addSubRow()">+ Sous-catégorie</button><div class="toolbar"><button id="categorySave" type="button" class="primary" onclick="saveCategory('+i+')">Enregistrer</button><button type="button" onclick="closeCategoryEditor()">Annuler</button></div><p id="categoryError" role="alert"></p></div>';
  refreshSubRowControls();
  $('subRows').oninput=refreshSubRowControls;
@@ -335,20 +448,23 @@ function editCategory(i){
  editor.scrollIntoView({block:'start'});
 }
 function subRow(name){
- return '<div class="sub-row"><span class="sub-menu-position"></span><input class="sub-value" aria-label="Nom de la sous-catégorie" value="'+esc(name)+'" placeholder="Nom de la sous-catégorie">'+
+ return '<div class="sub-row" data-original-sub="'+esc(name)+'"><span class="sub-menu-position"></span><input class="sub-value" maxlength="80" aria-label="Nom de la sous-catégorie" value="'+esc(name)+'" placeholder="Nom de la sous-catégorie">'+
   '<button type="button" data-move="up" aria-label="Monter cette sous-catégorie" onclick="moveSubRow(this,-1)">↑</button>'+
   '<button type="button" data-move="down" aria-label="Descendre cette sous-catégorie" onclick="moveSubRow(this,1)">↓</button>'+
   '<button type="button" aria-label="Retirer cette sous-catégorie" onclick="this.parentElement.remove();refreshSubRowControls()">×</button></div>';
 }
 function refreshSubRowControls(){
  const list=$('subRows'),rows=[...list.children];
- const names=rows.map(row=>row.querySelector('.sub-value').value.trim());
- const shown=storefrontSubcategories({name:list.dataset.category,subs:names},data.products,data.config);
+ const visible=data.products.filter(product=>product.visible);
+ let position=0;
  rows.forEach((row,index)=>{
-  const position=shown.indexOf(names[index]);
+  const name=row.querySelector('.sub-value').value.trim();
+  const original=row.dataset.originalSub||name;
+  const inMenu=Boolean(name&&list.dataset.category&&visible.some(product=>
+   catalogMembership(product,list.dataset.category,original,data.config)));
   const label=row.querySelector('.sub-menu-position');
-  label.textContent=position<0?'—':String(position+1);
-  label.title=position<0?'Masquée côté client':'Position client '+(position+1);
+  label.textContent=inMenu?String(++position):'—';
+  label.title=inMenu?'Position client '+position:'Masquée côté client';
   row.querySelector('[data-move="up"]').disabled=index===0;
   row.querySelector('[data-move="down"]').disabled=index===rows.length-1;
  });
@@ -368,6 +484,33 @@ function addSubRow(){
  refreshSubRowControls();
  rows.lastElementChild.querySelector('input').focus();
 }
+function showCategorySaveError(container,error){
+ container.textContent=error.message;
+ if(!error.product?.id)return;
+ const link=document.createElement('a');
+ link.href='/admin?fiche='+encodeURIComponent(error.product.id);
+ link.textContent=error.product.name;
+ link.target='_blank';
+ link.rel='noopener';
+ const nameAt=error.message.indexOf('« '+error.product.name+' »');
+ if(nameAt>=0){
+  const start=nameAt+2,end=start+error.product.name.length;
+  container.replaceChildren(error.message.slice(0,start),link,error.message.slice(end));
+ }else container.append(' ',link);
+ if(typeof adminVisit!=='undefined'&&adminVisit)link.addEventListener('click',async event=>{
+  event.preventDefault();
+  const tab=window.open('about:blank','_blank');
+  if(tab)tab.opener=null;
+  try{
+   await api('continue','POST');
+   if(tab)tab.location.href=link.href;
+   else location.assign(link.href);
+  }catch(error){
+   tab?.close();
+   container.append(' ',error.message);
+  }
+ });
+}
 async function saveCategory(i){
  const button=$('categorySave'),error=$('categoryError');
  button.disabled=true;
@@ -376,21 +519,52 @@ async function saveCategory(i){
   const cats=structuredClone(data.config.categories),title=val('categoryTitle').trim();
   if(!title)throw Error('Nom obligatoire');
   const existing=cats[i];
-  const subs=[...new Set([...$('subRows').querySelectorAll('.sub-value')].map(input=>input.value.trim()).filter(Boolean))];
+  const rows=[...$('subRows').children].map(row=>({
+   from:row.dataset.originalSub,to:row.querySelector('.sub-value').value.trim()
+  })).filter(row=>row.to);
+  const subs=rows.map(row=>row.to);
+  if(new Set(subs).size!==subs.length)throw Error('Deux sous-catégories ont le même nom.');
+  const subcategoryRenames=rows.filter(row=>row.from&&row.from!==row.to)
+   .map(row=>({category:existing.name,...row}));
   const category={name:existing?.name||title,title,subs,image:await photo('categoryPhoto',existing?.image||'/hero.jpg')};
   if(existing)cats[i]=category;
   else cats.push(category);
-  await api('config','POST',{categories:cats});
+  await api('config','POST',{categories:cats,subcategoryRenames});
   await load();
- }catch(e){error.textContent=e.message}
+ }catch(e){showCategorySaveError(error,e)}
  finally{button.disabled=false}
 }
 function moveCategory(i,d){let cats=structuredClone(data.config.categories),j=i+d;if(j<0||j>=cats.length)return;[cats[i],cats[j]]=[cats[j],cats[i]];saveConfig({categories:cats})}
-function removeCategory(i){if(confirm('Supprimer cette catégorie ?'))saveConfig({categories:data.config.categories.filter((_,n)=>n!==i)})}
+async function removeCategory(i){
+ if(!confirm('Supprimer cette catégorie ?'))return;
+ const error=$('error');
+ error.textContent='';
+ try{
+  await api('config','POST',{categories:data.config.categories.filter((_,index)=>index!==i)});
+  await load();
+ }catch(e){showCategorySaveError(error,e)}
+}
 let adDraft=[],adPreviewIndex=0,adDraftSaved=null;
-function advertEditor(c){adDraft=structuredClone((adDraftSaved||c.adDraft)?.adverts|| (Array.isArray(c.adverts)?c.adverts:[c.advert||{enabled:false,eyebrow:"L’art de vivre au quotidien",title:'La beauté des instants simples.',subtitle:'',button:'Découvrir nos collections',category:'',image:'',animate:true}]));c={...c,carousel:(adDraftSaved||c.adDraft)?.carousel||c.carousel};return '<div class="box"><h3>Publicités de l’accueil</h3><p class="muted">La première publicité active s’affiche à l’ouverture. Les visiteurs peuvent ensuite parcourir les autres.</p><div class="box"><h3>Aperçu réel de la boutique</h3><p class="muted">Les changements restent privés jusqu’à la publication.</p><div class="toolbar"><button onclick="previewAdSize(false)">Ordinateur</button><button onclick="previewAdSize(true)">Téléphone</button><button onclick="sendAdPreview(true)">Voir toutes les publicités</button></div><div style="overflow:auto;background:#eee;padding:8px"><iframe id="adPreview" title="Aperçu de la boutique" src="/?preview=ads" style="width:100%;height:650px;border:0;background:white;display:block;margin:auto"></iframe></div></div><div id="adList"></div><div class="toolbar"><button onclick="addAd()">+ Ajouter une publicité</button><button onclick="saveAds(false)">Enregistrer le brouillon</button><button class="primary" onclick="saveAds(true)">Publier les publicités</button></div><p id="adsMessage"></p></div>'}
-function renderAds(){let node=$('adList');if(!node)return;node.innerHTML=adDraft.map((a,i)=>'<details class="category-accordion" '+(i===0?'open':'')+'><summary><strong>Publicité '+(i+1)+' — '+esc(a.title||'Sans titre')+'</strong><span class="category-count">'+(a.enabled?'Active':'Masquée')+'</span><span class="chevron">⌄</span></summary><div class="category-content"><div class="toolbar"><button onclick="moveAd('+i+',-1)">↑</button><button onclick="moveAd('+i+',1)">↓</button><button onclick="removeAd('+i+')">Supprimer</button></div><label><input type="checkbox" data-ad="'+i+'" data-key="enabled" '+(a.enabled?'checked':'')+'> Active</label>'+[['eyebrow','Petit titre'],['title','Titre principal'],['subtitle','Présentation'],['button','Texte du bouton']].map(([k,label])=>'<label>'+label+'</label><input data-ad="'+i+'" data-key="'+k+'" value="'+esc(a[k])+'">').join('')+adDestination(a,i)+'<label>Image</label>'+(a.image?'<img style="max-width:230px;max-height:180px;object-fit:contain" src="'+esc(a.image)+'">':'')+'<input type="file" accept="image/*" id="slideImage'+i+'" data-ad-photo="'+i+'"></div></details>').join('')||'<p>Aucune publicité. La bannière originale reste visible.</p>';node.querySelectorAll('details').forEach((d,i)=>d.addEventListener('toggle',()=>{if(d.open){adPreviewIndex=i;sendAdPreview()}}));node.querySelectorAll('[data-key]').forEach(x=>x.oninput=()=>{adDraft[Number(x.dataset.ad)][x.dataset.key]=x.type==='checkbox'?x.checked:x.value;adPreviewIndex=Number(x.dataset.ad);queueAdPreview()});node.querySelectorAll('[data-ad-photo]').forEach(x=>x.onchange=async()=>{try{let i=Number(x.dataset.adPhoto);adDraft[i].image=await photo(x.id,adDraft[i].image);adPreviewIndex=i;renderAds();sendAdPreview()}catch(e){$('adsMessage').textContent=e.message}})}
-function addAd(){if(adDraft.length>=8){$('adsMessage').textContent='Maximum 8 publicités.';return}adDraft.push({enabled:true,eyebrow:'CÉBO',title:'Nouvelle publicité',subtitle:'',button:'Découvrir',category:'',image:'',animate:true});renderAds();$('adList').lastElementChild.open=true}
+function adShowcaseFields(ad,index){
+ const products=data.products.filter(product=>product.visible&&product.img);
+ const slots=[...ad.productIds||[]];
+ return '<label for="adLayout'+index+'">Format</label><select id="adLayout'+index+'" data-ad="'+index+'" data-key="layout">'+
+  '<option value="image">Image de publicité</option><option value="showcase" '+(ad.layout==='showcase'?'selected':'')+'>Vitrine de produits animée</option></select>'+
+  '<label><input type="checkbox" data-ad="'+index+'" data-key="animate" '+(ad.animate!==false?'checked':'')+'> Animer l’arrivée de la publicité</label>'+
+  '<fieldset data-ad-showcase-fields '+(ad.layout==='showcase'?'':'hidden')+'><legend>Produits de la vitrine</legend>'+
+  '<label><input type="checkbox" data-ad="'+index+'" data-key="moveCards" '+(ad.moveCards?'checked':'')+'> Faire tourner les cartes</label>'+
+  '<label for="adProductSource'+index+'">Sélection des produits</label><select id="adProductSource'+index+'" data-ad="'+index+'" data-key="productSource">'+
+  '<option value="random">Au hasard dans le catalogue</option><option value="manual" '+(ad.productSource==='manual'?'selected':'')+'>Choisir les produits</option></select>'+
+  '<div data-ad-manual '+(ad.productSource==='manual'?'':'hidden')+'>'+Array.from({length:4},(_,slot)=>{
+   const id='adProduct'+index+'-'+slot;
+   return '<label for="'+id+'">'+('Produit '+(slot+1))+'</label>'+
+    '<select id="'+id+'" data-ad-product="'+index+'" data-slot="'+slot+'"><option value="">Sélection automatique</option>'+
+    products.map(product=>'<option value="'+esc(product.id)+'" '+(slots[slot]===product.id?'selected':'')+'>'+esc(product.name)+'</option>').join('')+'</select>';
+  }).join('')+'</div></fieldset>';
+}
+function advertEditor(c){adDraft=structuredClone((adDraftSaved||c.adDraft)?.adverts|| (Array.isArray(c.adverts)?c.adverts:[c.advert||{enabled:false,eyebrow:"L’art de vivre au quotidien",title:'La beauté des instants simples.',subtitle:'',button:'Découvrir nos collections',category:'',image:'',animate:true}]));adDraft.forEach(ad=>{ad.moveCards??=ad.animate!==false});c={...c,carousel:(adDraftSaved||c.adDraft)?.carousel||c.carousel};return '<div class="box"><h3>Publicités de l’accueil</h3><p class="muted">La première publicité active s’affiche à l’ouverture. Les visiteurs peuvent ensuite parcourir les autres.</p><div class="box"><h3>Aperçu réel de la boutique</h3><p class="muted">Les changements restent privés jusqu’à la publication.</p><div class="toolbar"><button onclick="previewAdSize(false)">Ordinateur</button><button onclick="previewAdSize(true)">Téléphone</button><button onclick="sendAdPreview(true)">Voir toutes les publicités</button></div><div style="overflow:auto;background:#eee;padding:8px"><iframe id="adPreview" title="Aperçu de la boutique" src="/?preview=ads" style="width:100%;height:650px;border:0;background:white;display:block;margin:auto"></iframe></div></div><div id="adList"></div><div class="toolbar"><button onclick="addAd()">+ Ajouter une publicité</button><button onclick="saveAds(false)">Enregistrer le brouillon</button><button class="primary" onclick="saveAds(true)">Publier les publicités</button></div><p id="adsMessage"></p></div>'}
+function renderAds(){let node=$('adList');if(!node)return;node.innerHTML=adDraft.map((a,i)=>'<details class="category-accordion" '+(i===0?'open':'')+'><summary><strong>Publicité '+(i+1)+' — '+esc(a.title||'Sans titre')+'</strong><span class="category-count">'+(a.enabled?'Active':'Masquée')+'</span><span class="chevron">⌄</span></summary><div class="category-content"><div class="toolbar"><button onclick="moveAd('+i+',-1)">↑</button><button onclick="moveAd('+i+',1)">↓</button><button onclick="removeAd('+i+')">Supprimer</button></div><label><input type="checkbox" data-ad="'+i+'" data-key="enabled" '+(a.enabled?'checked':'')+'> Active</label>'+[['eyebrow','Petit titre'],['title','Titre principal'],['subtitle','Présentation'],['button','Texte du bouton']].map(([k,label])=>'<label>'+label+'</label><input data-ad="'+i+'" data-key="'+k+'" value="'+esc(a[k])+'">').join('')+adDestination(a,i)+adShowcaseFields(a,i)+'<label>Image pour le format classique ou de remplacement</label>'+(a.image?'<img style="max-width:230px;max-height:180px;object-fit:contain" src="'+esc(a.image)+'">':'')+'<input type="file" accept="image/*" id="slideImage'+i+'" data-ad-photo="'+i+'"></div></details>').join('')||'<p>Aucune publicité. La bannière originale reste visible.</p>';node.querySelectorAll('details').forEach((d,i)=>d.addEventListener('toggle',()=>{if(d.open){adPreviewIndex=i;sendAdPreview()}}));node.querySelectorAll('[data-key]').forEach(x=>x.oninput=()=>{adDraft[Number(x.dataset.ad)][x.dataset.key]=x.type==='checkbox'?x.checked:x.value;adPreviewIndex=Number(x.dataset.ad);if(x.dataset.key==='layout')x.parentElement.querySelector('[data-ad-showcase-fields]').hidden=x.value!=='showcase';if(x.dataset.key==='productSource')x.closest('fieldset').querySelector('[data-ad-manual]').hidden=x.value!=='manual';queueAdPreview()});node.querySelectorAll('[data-ad-product]').forEach(input=>input.onchange=()=>{const index=Number(input.dataset.adProduct);adDraft[index].productIds=[...input.closest('[data-ad-manual]').querySelectorAll('[data-ad-product]')].map(field=>field.value);adPreviewIndex=index;queueAdPreview()});node.querySelectorAll('[data-ad-photo]').forEach(x=>x.onchange=async()=>{try{let i=Number(x.dataset.adPhoto);adDraft[i].image=await photo(x.id,adDraft[i].image);adPreviewIndex=i;renderAds();sendAdPreview()}catch(e){$('adsMessage').textContent=e.message}})}
+function addAd(){if(adDraft.length>=8){$('adsMessage').textContent='Maximum 8 publicités.';return}adDraft.push({enabled:true,eyebrow:'CÉBO',title:'Nouvelle publicité',subtitle:'',button:'Découvrir',category:'',image:'',animate:true,moveCards:true});renderAds();$('adList').lastElementChild.open=true}
 function moveAd(i,d){let j=i+d;if(j<0||j>=adDraft.length)return;[adDraft[i],adDraft[j]]=[adDraft[j],adDraft[i]];renderAds()}
 function removeAd(i){adDraft.splice(i,1);renderAds()}
 function adPayload(){return {adverts:adDraft,carousel:{autoplay:false,seconds:5,transition:'fade'}}}
@@ -540,7 +714,7 @@ function renderOrderResults(){let node=$('orderResults');if(node)node.innerHTML=
 function orderItemPhoto(z){let p=data.products.find(p=>p.id===z.id),im=z.img||p?.variants?.find(v=>v.name===z.variant)?.img||p?.img;return '<div class="admin-order-item">'+(im?'<img loading="lazy" src="'+esc(im)+'" alt="'+esc(z.name)+'">':'<span class="admin-order-placeholder">—</span>')+'<span>'+esc(z.name)+'<small>'+esc(z.variant||'')+' × '+esc(z.qty)+'</small></span></div>'}
 
 function makeCatalogDialog(title){let d=document.createElement('dialog');d.className='catalog-dialog';d.innerHTML='<h3>'+esc(title)+'</h3><div id="catalogDialogBody"></div><div class="toolbar"><button class="primary" id="catalogDialogSave">Enregistrer</button><button id="catalogDialogCancel">Annuler</button></div><p id="catalogDialogError" role="alert"></p>';document.body.append(d);d.onclose=()=>d.remove();d.querySelector('#catalogDialogCancel').onclick=()=>d.close();d.showModal();return d}
-function openCategoryPicker(){let cat=catalogCategory,sub=catalogSub,d=makeCatalogDialog('Ajouter des produits — '+cat+(sub?' / '+sub:'')),body=d.querySelector('#catalogDialogBody');body.innerHTML='<p>Choisis les produits existants. Un produit peut apparaître dans plusieurs catégories sans dupliquer son stock.</p><input placeholder="Rechercher un produit" id="catalogPickSearch"><div class="catalog-pick-list">'+data.products.map((p,i)=>{let here=catalogMembership(p,cat,sub,data.config),elsewhere=!here&&p.cat;return '<label class="catalog-pick-row" data-search="'+esc(p.name.toLowerCase())+'"><input type="checkbox" value="'+i+'" '+(here?'checked disabled':'')+'><img src="'+esc(p.img)+'" alt=""><span>'+esc(p.name)+'<small>'+ (here?'Déjà dans cette catégorie':elsewhere?'⚠ Déjà classé : '+esc(p.cat+(p.sub?' / '+p.sub:'')):'')+'</small></span></label>'}).join('')+'</div><button type="button" id="catalogNew">+ Créer un nouveau produit</button>';body.querySelector('#catalogPickSearch').oninput=e=>body.querySelectorAll('.catalog-pick-row').forEach(x=>x.hidden=!x.dataset.search.includes(e.target.value.toLowerCase()));body.querySelector('#catalogNew').onclick=()=>{d.close();openProduct()};d.querySelector('#catalogDialogSave').onclick=async()=>{let ids=[...body.querySelectorAll('input[type=checkbox]:checked:not(:disabled)')].map(x=>data.products[Number(x.value)].id);try{await api('category-membership','POST',{cat,sub,ids});d.close();await load()}catch(e){d.querySelector('#catalogDialogError').textContent=e.message}}}
+function openCategoryPicker(){let cat=catalogCategory,sub=catalogSub,d=makeCatalogDialog('Ajouter des produits — '+cat+(sub?' / '+sub:'')),body=d.querySelector('#catalogDialogBody');body.innerHTML='<p>Choisis les produits existants. Un produit peut apparaître dans plusieurs catégories sans créer de doublon.</p><input placeholder="Rechercher un produit" id="catalogPickSearch"><div class="catalog-pick-list">'+data.products.map((p,i)=>{let here=catalogMembership(p,cat,sub,data.config),elsewhere=!here&&p.cat;return '<label class="catalog-pick-row" data-search="'+esc(p.name.toLowerCase())+'"><input type="checkbox" value="'+i+'" '+(here?'checked disabled':'')+'><img src="'+esc(p.img)+'" alt=""><span>'+esc(p.name)+'<small>'+ (here?'Déjà dans cette catégorie':elsewhere?'⚠ Déjà classé : '+esc(p.cat+(p.sub?' / '+p.sub:'')):'')+'</small></span></label>'}).join('')+'</div><button type="button" id="catalogNew">+ Créer un nouveau produit</button>';body.querySelector('#catalogPickSearch').oninput=e=>body.querySelectorAll('.catalog-pick-row').forEach(x=>x.hidden=!x.dataset.search.includes(e.target.value.toLowerCase()));body.querySelector('#catalogNew').onclick=()=>{d.close();openProduct()};d.querySelector('#catalogDialogSave').onclick=async()=>{let ids=[...body.querySelectorAll('input[type=checkbox]:checked:not(:disabled)')].map(x=>data.products[Number(x.value)].id);try{await api('category-membership','POST',{cat,sub,ids});d.close();await load()}catch(e){d.querySelector('#catalogDialogError').textContent=e.message}}}
 let reorderState=null;
 let repeatOrder=null;
 function openOrderEditor(){reorderState=null;catalogView='order';edit=null;history.pushState(null,'','/admin?organiser=1'+(catalogCategory?'&cat='+encodeURIComponent(catalogCategory):'')+(catalogSub?'&sub='+encodeURIComponent(catalogSub):''));render();window.scrollTo(0,0)}
@@ -628,6 +802,6 @@ function openRepeatOrder(button){
  moveAndFollowOrder(from,to);
  panel.querySelector('[data-step="'+direction+'"]').focus({preventScroll:true});
 }
-async function saveOrderWorkspace(){closeRepeatOrder();let r=reorderState;try{let ids=r.list.map(p=>p.id);await api('catalog-order','POST',{cat:r.cat,sub:r.sub,ids});data.config.catalogOrders={...(data.config.catalogOrders||{}),[catalogOrderKey(r.cat,r.sub)]:ids};r.dirty=false;$('reorderStatus').textContent='✓ Ordre enregistré sur la boutique'}catch(e){$('reorderStatus').textContent=e.message}}
+async function saveOrderWorkspace(){closeRepeatOrder();let r=reorderState;try{let ids=r.list.map(p=>p.id);await api('catalog-order','POST',{cat:r.cat,sub:r.sub,ids});const key=catalogOrderKey(r.cat,r.sub);data.config.catalogOrders={...(data.config.catalogOrders||{}),[key]:ids};data.config.catalogueManualOrder={...(data.config.catalogueManualOrder||{}),[key]:true};r.dirty=false;$('reorderStatus').textContent='✓ Ordre enregistré sur la boutique'}catch(e){$('reorderStatus').textContent=e.message}}
 
 function closeBrandEditor(){ $("brandEditor").innerHTML="" }

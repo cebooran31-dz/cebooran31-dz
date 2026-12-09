@@ -1,12 +1,1 @@
-{
-  "name": "cebo-maison",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "build": "node scripts/build.mjs",
-    "test": "node --check worker/api.js && node --check web/admin.js && node --check web/shop.js"
-  },
-  "devDependencies": {
-    "sharp": "0.35.5"
-  }
-}
+{"name":"cebo-maison","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs","test":"node --check worker/api.js && node --check web/admin.js && node --check web/shop.js"}}
