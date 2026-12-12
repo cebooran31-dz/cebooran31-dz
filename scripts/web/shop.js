@@ -491,8 +491,8 @@ function renderCatalogue(){
 
  if(isNew)list.reverse();
  else if(selected==='Tout'&&!sub&&!query)list.sort((a,b)=>Number(b.featured)-Number(a.featured));
- const groupFamilies=!promoPage&&!hiddenView&&!searchOpen&&!brand&&!isNew&&!favorites;
- if(!params.has('new')&&!favorites)list=orderCatalogProducts(list,selected,sub,config,groupFamilies);
+ const groupSections=!promoPage&&!hiddenView&&!searchOpen&&!brand&&!isNew&&!favorites;
+ if(!params.has('new')&&!favorites)list=orderCatalogProducts(list,selected,sub,config,groupSections);
  renderCatalogueFilterPanel(list,categoryHome);
  if(!hiddenView)list=filterCatalogueProducts(list,catalogueFilters);
  promotionNavigation();
@@ -515,19 +515,15 @@ function renderCatalogue(){
  if(categoryHome){grid.replaceChildren();return}
  const page=byPages?list.slice(Math.floor((cataloguePage-1)*total/pages),Math.floor(cataloguePage*total/pages)):
   list.slice((cataloguePage-1)*pageSize,cataloguePage*pageSize);
- const grouped=groupFamilies&&!catalogueFilters.sort&&(
-  catalogueFamilySorting(selected,sub,config)||(selected==='Vaisselle'&&!sub)
- );
- const showFamilies=grouped&&new Set(list.map(item=>catalogueFamily(item,selected,sub,config).label)).size>1;
- let previousFamily='';
+ const sections=groupSections&&!catalogueFilters.sort?catalogueSections(selected,sub,config):[];
+ let previousSection='';
  const cards=page.map(item=>{
   const card=catalogueCard(item);
-  if(!showFamilies)return card;
-  const family=catalogueFamily(item,selected,sub,config);
-  if(family.label===previousFamily)return card;
-  previousFamily=family.label;
-  const label=ceboLanguage==='ar'&&family.arabic?family.arabic:tCebo(family.label);
-  return '<h3 class="catalogue-family-title">'+esc(label)+'</h3>'+card;
+  if(!sections.length)return card;
+  const section=catalogueSection(item,selected,sections,config);
+  if(!section||section===previousSection)return card;
+  previousSection=section;
+  return '<h3 class="catalogue-family-title">'+esc(tCebo(section))+'</h3>'+card;
  }).join('');
  grid.innerHTML=page.length?cards:
   '<p class="empty'+(favorites?' catalogue-empty-favorites':'')+'">'+esc(tCebo(!hiddenView&&countCatalogueFilters(catalogueFilters)
