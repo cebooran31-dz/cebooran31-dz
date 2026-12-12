@@ -45,110 +45,26 @@ const clearHandleThermosIds=[
  'duo-thermos-argent-miroir-anses-transparentes'
 ];
 
-function keepClearHandleThermosTogether(list){
- const entries=clearHandleThermosIds.map(id=>list.find(product=>product.id===id)).filter(Boolean);
- if(entries.length<2)return list;
- return list.flatMap(product=>product===entries[0]?entries:entries.includes(product)?[]:[product]);
+function catalogueSections(cat,sub,config){
+ if(!cat||cat==='Tout'||sub||config.catalogueManualOrder?.[catalogOrderKey(cat,sub)])return [];
+ return [...new Set(config.categories.find(category=>category.name===cat)?.subs||[])].filter(Boolean);
 }
 
-const catalogueFamilyRules={
- 'vaisselle':[
-  ['Thermos et carafes isolantes','الترامس والأباريق الحرارية',/\b(?:thermos|isothermes?|carafes? isolantes?)\b/],
-  ['Services à café et à thé','أطقم القهوة والشاي',/\bservices? a cafe et the\b/],
-  ['Théières','أباريق الشاي',/\btheieres?\b/],
-  ['Verres à thé','كؤوس الشاي',/\bverres? a the\b/],
-  ['Verres','الكؤوس',/^(?:verres?)$/],
-  ['Services à eau','أطقم الماء',/\bservices? a eau\b/],
-  ['Carafes, pichets et distributeurs','الأباريق وموزعات المشروبات',/\b(?:carafes?|pichets?|distributeurs? de boissons|brocs?)\b/],
-  ['Assiettes, bols et services de table','الصحون والأوعية وأطقم المائدة',/\b(?:assiettes?|bols?|services? de table)\b/],
-  ['Tasses et soucoupes','الفناجين والصحون الصغيرة',/\b(?:mugs|tasses? et soucoupes)\b/],
-  ['Couverts et ménagères','أدوات المائدة',/\b(?:couverts?|menageres?)\b/],
-  ['Sucriers, crémiers et pots à miel','أوعية السكر والحليب والعسل',/\b(?:sucriers?|cremiers?|pots? a miel)\b/],
-  ['Porte-cuillères et porte-serviettes','حوامل الملاعق والمناديل',/\bporte (?:cuilleres?|serviettes?)\b/],
-  ['Huiliers, moulins et condiments','عبوات الزيت والمطاحن والتوابل',/\b(?:huiliers?|pulverisateurs? d huile|moulins? a poivre|salieres?|condiments?|assaisonnement)\b/],
-  ['Cloches, présentoirs et bonbonnières','أغطية التقديم والحوامل وأوعية الحلوى',/\b(?:cloches?|presentoirs?|bonbonnieres?|services? a gateau|beurriers?)\b/],
-  ['Dessous-de-plat','قواعد الأواني الساخنة',/\bdessous de plat\b/],
-  ['Décoration et service de table','زينة المائدة وأدوات التقديم',/\b(?:centre de table|ensembles? de table|plateaux? de service|tajines?|cristal)\b/]
- ],
- 'ustensiles de cuisine':[
-  ['Cafetières','آلات تحضير القهوة',/\bcafetieres?\b/],
-  ['Couteaux et planches','السكاكين وألواح التقطيع',/\b(?:couteaux?|planches? a decouper)\b/],
-  ['Découpe, râpes et presse-ail','أدوات التقطيع والبشر وعصر الثوم',/\b(?:coupe legumes|rapes?|presse ail|roulettes? a pizza)\b/],
-  ['Louches, spatules et cuillères','المغارف والملاعق وأدوات التقليب',/\b(?:louches?|spatules?|ecumoires?|cuilleres? de service|sets? de \d+ ustensiles)\b/],
-  ['Passoires','المصافي',/\bpassoires?\b/],
-  ['Pâtisserie et préparation','أدوات الحلويات والتحضير',/\b(?:fouets?|presse puree|patisserie|bols? a mixer|mesureurs?)\b/]
- ],
- 'cuisson':[
-  ['Casseroles','قدور بمقبض',/\bcasseroles?\b/],
-  ['Poêles et crêpières','المقالي ومقالي الكريب',/\b(?:poeles?|crepieres?)\b/],
-  ['Cocottes-minute et autocuiseurs','قدور الضغط',/\b(?:cocottes? minute|autocuiseurs?)\b/],
-  ['Faitouts, marmites et batteries','القدور وأطقم الطهي',/\b(?:faitouts?|marmites?|batteries? de cuisine|cocottes?)\b/],
-  ['Couscoussiers et cuisson vapeur','قدور الكسكس والطهي بالبخار',/\b(?:couscoussiers?|vapeur)\b/],
-  ['Plats à four et moules','أطباق الفرن والقوالب',/\b(?:plats? a four|moules?)\b/]
- ],
- 'rangement de cuisine':[
-  ['Boîtes et corbeilles à pain','علب وسلال الخبز',/\b(?:boites?(?: a gateau et)? a pain|corbeilles? a pain)\b/],
-  ['Paniers et corbeilles','السلال',/\b(?:paniers?|corbeilles?|pots? cylindriques? tresses?)\b/],
-  ['Pots à épices et assaisonnement','أوعية التوابل',/\b(?:pots? a epices|assaisonnement)\b/],
-  ['Bocaux, pots et boîtes de conservation','المرطبانات وعلب الحفظ',/\b(?:bocaux|bocals?|pots?|boites?)\b/],
-  ['Plateaux','الصواني',/\bplateau[x]?\b/],
-  ['Porte-tasses','حوامل الفناجين',/\bporte tasses\b/],
-  ['Égouttoirs','مصفّيات الأطباق',/\begouttoirs?\b/]
- ],
- 'maison':[
-  ['Vases','المزهريات',/\bvases?\b/],
-  ['Statuettes et objets décoratifs','التماثيل الصغيرة وقطع الزينة',/\b(?:statuettes?|decoratifs?)\b/],
-  ['Salle de bain et buanderie','الحمّام وغرفة الغسيل',/\b(?:salle de bain|lessive)\b/]
- ]
-};
-
-function catalogueWords(value=''){
- return value.normalize('NFD').replace(/\p{Diacritic}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function catalogueSection(product,cat,sections,config){
+ if(product.cat===cat&&sections.includes(product.sub))return product.sub;
+ return sections.find(section=>catalogMembership(product,cat,section,config))||'';
 }
 
-function catalogueFamilySorting(cat,sub,config){
- return Boolean(cat&&cat!=='Tout'&&!config.catalogueManualOrder?.[catalogOrderKey(cat,sub)]);
-}
-
-function catalogueFamily(product,cat,sub,config){
- const membership=product.cat===cat?product.sub:config.categoryMemberships?.find(item=>item.id===product.id&&item.cat===cat)?.sub;
- const section=sub||membership||'';
- const name=catalogueWords(product.name);
- const sectionWords=catalogueWords(section);
- const rules=catalogueFamilyRules[catalogueWords(cat)]||[];
- // These broad sections can contain several distinct kinds of products.
- const useNameFirst=sectionWords==='accessoires de table'||sectionWords==='carafes bouteilles et brocs'||
-  sectionWords==='carafes isolantes thermos'||sectionWords==='bocaux et pots'||
-  sectionWords==='paniers et corbeilles'||sectionWords==='ustensiles';
- const matchName=()=>rules.findIndex(([, ,pattern])=>pattern.test(name));
- const matchSection=()=>rules.findIndex(([, ,pattern])=>pattern.test(sectionWords));
- let index=useNameFirst?matchName():matchSection();
- if(index<0)index=useNameFirst?matchSection():matchName();
- if(index>=0){
-  const [label,arabic]=rules[index];
-  const series=label==='Thermos et carafes isolantes'
-   ? (clearHandleThermosIds.includes(product.id)?-1:/\balpha\b/.test(name)?1:/\bduo\b/.test(name)?0:2)
-   : 0;
-  return {label,arabic,index,series};
- }
- return {label:section||'Autres articles',arabic:section?'':'منتجات أخرى',index:rules.length,series:0};
-}
-
-function orderCatalogProducts(list,cat,sub,config,groupFamilies=true){
- const order=config.catalogOrders?.[catalogOrderKey(cat,sub)];
- const rank=new Map((order||[]).map((id,index)=>[id,index]));
- const manuallyOrdered=(a,b)=>(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity);
- if(!groupFamilies||!catalogueFamilySorting(cat,sub,config)){
-  const ordered=rank.size?list.slice().sort(manuallyOrdered):list;
-  return groupFamilies&&!config.catalogueManualOrder?.[catalogOrderKey(cat,sub)]
-   ?keepClearHandleThermosTogether(ordered):ordered;
- }
- const families=new Map();
- for(const product of list){
-  const family=catalogueFamily(product,cat,sub,config);
-  families.set(product.id,family);
- }
- return keepClearHandleThermosTogether(list.slice().sort((a,b)=>{
-  const first=families.get(a.id),second=families.get(b.id);
-  return first.index-second.index||first.label.localeCompare(second.label,'fr')||first.series-second.series||manuallyOrdered(a,b); }));
+function orderCatalogProducts(list,cat,sub,config,groupSections=true){
+ const order=config.catalogOrders?.[catalogOrderKey(cat,sub)]||[];
+ const rank=new Map(order.map((id,index)=>[id,index]));
+ const sections=groupSections?catalogueSections(cat,sub,config):[];
+ if(!rank.size&&!sections.length)return list;
+ const sectionRank=new Map(sections.map((section,index)=>[section,index]));
+ const productRanks=new Map(list.map(product=>[
+  product.id,sectionRank.get(catalogueSection(product,cat,sections,config))??sections.length
+ ]));
+ return list.slice().sort((a,b)=>
+  productRanks.get(a.id)-productRanks.get(b.id)||(rank.get(a.id)??Infinity)-(rank.get(b.id)??Infinity)
+ );
 }
